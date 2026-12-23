@@ -223,8 +223,8 @@ def get_network_target_set_linkage(
         to form the n+i cluster. The distance between the clusters is in `Z[i,2]` and
         `Z[i,3]` represents the number of original target sets in the new cluster.
 
-    Note
-    ----
+    Notes
+    -----
     Creates a linkage matrix which can be used by
     `SciPy's dendrogram function<https://docs.scipy.org/doc/scipy/reference/generated/scipy.cluster.hierarchy.dendrogram.html>`_
     """

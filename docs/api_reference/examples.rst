@@ -6,7 +6,7 @@ API Documentation for the example submodule
 Example Model
 -------------
 
-.. automodule:: metworkpy.example.example_model
+.. automodule:: metworkpy.examples.example_model
    :members:
    :undoc-members:
    :show-inheritance:
