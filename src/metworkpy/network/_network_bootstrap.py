@@ -22,8 +22,9 @@ density and centrality metrics
 # for efficiency, would want to create an internal structure which associates a number with each set, and samples appropriately,
 # then could create a generator, or an iterator which could be simply iterated through returning the permuted/matched gene or reaction set
 
+import functools
 from collections import defaultdict
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from typing import Literal, Protocol
 
@@ -31,6 +32,8 @@ import cobra
 import networkx as nx
 import numpy as np
 import pandas as pd
+
+from metworkpy.network.neighborhoods import _create_rxn_to_gene_set_dict
 
 
 class _MatchedSampleIter:
@@ -175,20 +178,28 @@ def _get_degree_equivalence_classes(network: nx.Graph | nx.DiGraph) -> dict:
 
 
 def _get_assoc_rxn_count_equivalence_classes(
-    model: cobra.Model, network: nx.Graph | nx.DiGraph
+    network: nx.Graph | nx.DiGraph,
+    reaction_to_gene_dict: Mapping[str, set[str]],
 ) -> dict:
-    rxn_count_classes = defaultdict(set)
     nodes = set(network.nodes)
-    for g in model.genes:
-        r_count = len(nodes & {r.id for r in g.reactions})
-        rxn_count_classes[r_count].add(g.id)
+    rxn_count_dict = defaultdict(int)
+    for reaction, gene_set in reaction_to_gene_dict.items():
+        if reaction in nodes:
+            for g in gene_set:
+                rxn_count_dict[g] += 1
+
+    rxn_count_classes = defaultdict(set)
+    for g, count in rxn_count_dict.items():
+        rxn_count_classes[count].add(g)
     return rxn_count_classes
 
 
 class NodeStatisticFunction(Protocol):
     """Functions which can be used with the `_bootstrap_node_property` function"""
 
-    def __call__(self, network, targets, **kwargs) -> dict[str, float]: ...
+    def __call__(
+        self, network: nx.Graph | nx.DiGraph, targets: Iterable[str], **kwargs
+    ) -> dict[str, float]: ...
 
 
 def _bootstrap_node_statistic(
@@ -272,6 +283,148 @@ def _bootstrap_node_statistic(
     for iter, sample_targets in enumerate(sampler):
         null_distribution.loc[iter] = pd.Series(
             node_statistic(network, sample_targets), **kwargs
+        )
+    return sample_statistic, _calc_bootstrap_pvalue(
+        sample_statistic=sample_statistic,
+        null_distribution=null_distribution,
+        alternative=alternative,
+    )
+
+
+class GeneStatisticFunction(Protocol):
+    """Functions which can be used with the `_bootstrap_node_property` function"""
+
+    def __call__(
+        self,
+        network: nx.Graph | nx.DiGraph,
+        targets: Iterable[str],
+        reaction_to_gene_dict: dict[str, set[str]] | None,
+        **kwargs,
+    ) -> dict[str, float]: ...
+
+
+def _bootstrap_gene_statistic(
+    gene_statistic: GeneStatisticFunction,
+    network: nx.Graph | nx.DiGraph,
+    targets: Iterable[str],
+    model: cobra.Model | None = None,
+    *,
+    reaction_to_gene_set_dict: Mapping[str, set[str]] | None = None,
+    direction_split: bool = False,
+    essential: bool = False,
+    n_samples: int = 500,
+    alternative: Literal["less", "greater", "two-sided"] = "greater",
+    replace: bool = False,
+    match_associated_reaction_count: bool = True,
+    seed: int | None | np.random.Generator = None,
+    **kwargs,
+) -> tuple[pd.Series, pd.Series]:
+    """
+    Calculate the p-value for a gene_statitic by bootstrapping
+
+    Parameters
+    ----------
+    model : cobra.Model
+        The model used when creating the metabolic network, used for
+        mapping reactions to genes
+    network : nx.Graph or nx.DiGraph
+        The network to bootstrap p-values on
+    targets : iterable of str
+        The set of target nodes to calculate the statistic and p-value for
+    gene_statistic : GeneStatisticFunction
+        Function which takes a network, a target set of genes, a
+        mapping of reactions to genes, and returns a statistic for
+        each node in the network as a dict of str (node id) to float
+    reaction_to_gene_set_dict : dict of reaction id to sets of gene ids, optional
+        Map between reaction ids and sets of gene ids. Must provide at least one of
+        `model` or `reaction_to_gene_set_dict`, `reaction_to_gene_set_dict`
+        takes precedence if both are provided.
+    direction_split : bool, default=False
+        Whether the network has had reactions split into _FORWARD and _REVERSE versions
+    essential : bool,default=False
+        Whether, when finding which genes are associated with the
+        reaction nodes in the network, the mapping should require
+        a gene to be essential for the reaction to function.
+    n_samples : int,default=500
+        Number of samples to use for calculating the p-values
+    alternative : 'less', 'greater', 'two-sided'
+        Alternative hypotheses,
+
+        * 'less': The p-value represents the probability of observing the
+          a value equal to or lower than the sample statistic if sampling from the
+          bootstrapped null distribution
+        * 'greater': The p-value represents the probability of observing the
+          a value equal to or greater than the sample statistic if sampling from
+          the bootstrapped null distribution
+        * 'two-sided': The p-value represents the probability of observing a value
+          at least as extreme as the sample statistic if sampling from the
+          bootstrapped null distribution
+
+    replace : bool,default=False
+        Whether to sample with replacement
+    match_associated_reaction_count : bool,default=True
+        Should the genes in the samples used for calculating the null distribution
+        have the same number of associated reactions in the network as the genes
+        in `targets`
+    seed : int or numpy Generator object, optional
+        Seed to use for performing sampling from the nodes
+
+    Returns
+    -------
+    sample_statistic, pvalues : tuple of pd.Series, pd.Series
+        A tuple of pandas series representing the sample statistic calculated
+        by gene_statistic using the network and targets, and the p-values of
+        the sample statistic for each node in the network
+    """
+    # Get a dict of reaction to gene set
+    reaction_to_gene_dict = _create_rxn_to_gene_set_dict(
+        model=model,
+        reaction_to_gene_set_dict=reaction_to_gene_set_dict,
+        essential=essential,
+        direction_split=direction_split,
+    )
+    # Create the sampler
+    if match_associated_reaction_count:
+        sampler = _MatchedSampleIter(
+            sample_classes=_get_assoc_rxn_count_equivalence_classes(
+                network=network, reaction_to_gene_dict=reaction_to_gene_dict
+            ).values(),
+            input_sample=targets,
+            iter_limit=n_samples,
+            replace=replace,
+            seed=seed,
+        )
+    else:
+        network_genes = functools.reduce(
+            lambda x, y: x | y, reaction_to_gene_dict.values()
+        )
+        sampler = _SamplerIter(
+            sample_from=network_genes,
+            sample_size=len(set(targets) & network_genes),
+            replace=replace,
+            seed=seed,
+        )
+    sample_statistic = pd.Series(
+        gene_statistic(
+            network=network,
+            targets=targets,
+            reaction_to_gene_dict=reaction_to_gene_dict,
+        )
+    )
+    null_distribution = pd.DataFrame(
+        np.nan,
+        index=range(n_samples),
+        columns=sample_statistic.index,
+        dtype="float",
+    )
+    for iter, sample_targets in enumerate(sampler):
+        null_distribution.loc[iter] = pd.Series(
+            gene_statistic(
+                network,
+                sample_targets,
+                reaction_to_gene_dict=reaction_to_gene_dict,
+            ),
+            **kwargs,
         )
     return sample_statistic, _calc_bootstrap_pvalue(
         sample_statistic=sample_statistic,
