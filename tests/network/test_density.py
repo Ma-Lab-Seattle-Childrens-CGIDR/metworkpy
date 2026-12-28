@@ -66,13 +66,35 @@ class TestTargetDensity(unittest.TestCase):
             target_density_calc, self.target_density_exp
         )
 
-    def test_permutation_test(self):
+    def test_permutation_test_matched(self):
         density, pval = node_target_density(
             self.test_graph,
             self.test_targets,
             radius=1,
             processes=1,
             calculate_pvalue=True,
+            match_degree=True,
+            n_samples=100,
+        )
+        self.assertIsInstance(density, dict)
+        self.assertIsInstance(pval, dict)
+        np.testing.assert_allclose(
+            pd.Series(density).sort_index(), self.target_density_exp
+        )
+
+        # All p-vales should be between 0 and 1
+        for p in pval.values():
+            self.assertLessEqual(p, 1.0)
+            self.assertGreaterEqual(p, 0.0)
+
+    def test_permutation_test_not_matched(self):
+        density, pval = node_target_density(
+            self.test_graph,
+            self.test_targets,
+            radius=1,
+            processes=1,
+            calculate_pvalue=True,
+            match_degree=False,
             n_samples=100,
         )
         self.assertIsInstance(density, dict)
@@ -185,6 +207,70 @@ class TestGeneTargetDensity(unittest.TestCase):
                 self.assertAlmostEqual(density, 1.0 / 3.0, delta=1e-7)
             else:
                 self.assertAlmostEqual(density, 0.0, delta=1e-7)
+
+    def test_permutation_test_matched(self):
+        test_net = self.reaction_network
+        test_model = self.model
+        # Test with single gene label
+        gene_targets = ["g_A_B_D_E"]
+        # Perform the gene target density
+        test_density, test_pvalues = gene_target_density(
+            metabolic_network=test_net,
+            gene_targets=gene_targets,
+            metabolic_model=test_model,
+            calculate_pvalue=True,
+            n_samples=20,
+            alternative="greater",
+            match_number_associated_reactions=True,
+            seed=927834928734923,
+            radius=1,
+            processes=1,
+        )
+        for rxn, density in test_density.items():
+            if rxn == "r_A_B_D_E" or rxn == "r_C_E_F":
+                self.assertAlmostEqual(density, 0.2, delta=1e-7)
+            elif rxn == "R_A_imp" or rxn == "R_B_imp":
+                self.assertAlmostEqual(density, 0.5, delta=1e-7)
+            elif rxn == "r_D_G":
+                self.assertAlmostEqual(density, 1.0 / 3.0, delta=1e-7)
+            else:
+                self.assertAlmostEqual(density, 0.0, delta=1e-7)
+        # All p-values should be between 0 and 1
+        for pvalue in test_pvalues.values():
+            self.assertGreaterEqual(pvalue, 0.0)
+            self.assertLessEqual(pvalue, 1.0)
+
+    def test_permutation_test_not_matched(self):
+        test_net = self.reaction_network
+        test_model = self.model
+        # Test with single gene label
+        gene_targets = ["g_A_B_D_E"]
+        # Perform the gene target density
+        test_density, test_pvalues = gene_target_density(
+            metabolic_network=test_net,
+            gene_targets=gene_targets,
+            metabolic_model=test_model,
+            calculate_pvalue=True,
+            n_samples=20,
+            alternative="greater",
+            match_number_associated_reactions=False,
+            seed=927834928734923,
+            radius=1,
+            processes=1,
+        )
+        for rxn, density in test_density.items():
+            if rxn == "r_A_B_D_E" or rxn == "r_C_E_F":
+                self.assertAlmostEqual(density, 0.2, delta=1e-7)
+            elif rxn == "R_A_imp" or rxn == "R_B_imp":
+                self.assertAlmostEqual(density, 0.5, delta=1e-7)
+            elif rxn == "r_D_G":
+                self.assertAlmostEqual(density, 1.0 / 3.0, delta=1e-7)
+            else:
+                self.assertAlmostEqual(density, 0.0, delta=1e-7)
+        # All p-values should be between 0 and 1
+        for pvalue in test_pvalues.values():
+            self.assertGreaterEqual(pvalue, 0.0)
+            self.assertLessEqual(pvalue, 1.0)
 
 
 class TestGeneTargetEnrichment(unittest.TestCase):
