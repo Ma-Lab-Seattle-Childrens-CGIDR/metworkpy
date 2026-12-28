@@ -24,7 +24,7 @@ density and centrality metrics
 
 import functools
 from collections import defaultdict
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass
 from typing import Literal, Protocol
 
@@ -36,10 +36,11 @@ import pandas as pd
 from metworkpy.network.neighborhoods import _create_rxn_to_gene_set_dict
 
 
-class _MatchedSampleIter:
+class _MatchedSamplerSimpleIter(Iterator):
     """
     An iterator which generates samples which are matched to the input sample,
-    by sampling the appropriate number from each sample class
+    by sampling the appropriate number from each sample class. Used when
+    the input sample doesn't have weights.
 
     Parameters
     ----------
@@ -113,7 +114,91 @@ class _MatchedSampleIter:
         return sample
 
 
-class _SamplerIter:
+class _MatchedSamplerWeightedIter(Iterator):
+    """
+    An iterator which generates samples which are matched to the input sample,
+    by permuting the labels within each sample class. Used when the
+    input sample is a mapping of label to weight.
+
+    Parameters
+    ----------
+    sample_classes : iterable of set of str
+        The equivalence classes of possible items, where each set represents items which
+        share a property.
+    input_sample : mapping of str to float or int
+        The input sample to match the properties of
+    iter_limit : int
+        Number of iterations to complete
+    seed : int or np.random.Generator,optional
+        Seed to use for the permutation to ensure consistency
+
+    Yields
+    ------
+    matched_sample : mapping of str to float or int
+        A permutation of the input sample, with labels permuted within
+        equivalence classes
+    """
+
+    @dataclass
+    class MatchedWeightedSamples:
+        weights: list[float | int]
+        samples: np.ndarray
+
+    def __init__(
+        self,
+        sample_classes: Iterable[Iterable[str]],
+        input_sample: Mapping[str, float | int],
+        iter_limit: int = 500,
+        seed: int | np.random.Generator | None = None,
+    ):
+        # Setup the random number generator which will
+        # do the permutations
+        if not isinstance(seed, np.random.Generator):
+            seed = np.random.default_rng(seed)
+        self.rng: np.random.Generator = seed
+        # Handle the iteration limit
+        self.iter_limit = iter_limit
+        self.current_iter = 0
+        # Setup the weighted matched classes
+        # Each will hold a list of weights to be assigned, and a
+        # set of samples which can be assigned those weights
+        # Then when sampling, for each weight a random sample from
+        # the samples will be taken, and assigned that weight
+        # such that the equivalence classes are maintatined
+        self.matched_weighted_samples_list = []
+        input_sample_key_set = set(input_sample.keys())
+        for c in sample_classes:
+            class_set = set(c)
+            # Find which keys are in this set
+            keys_in_class = list(input_sample_key_set & class_set)
+            class_weights = []
+            for k in keys_in_class:
+                class_weights.append(input_sample[k])
+            self.matched_weighted_samples_list.append(
+                self.MatchedWeightedSamples(
+                    weights=class_weights, samples=np.array(list(class_set))
+                )
+            )
+
+    def __iter__(self):
+        self.current_iter = 0
+        return self
+
+    def __next__(self):
+        if self.current_iter >= self.iter_limit:
+            raise StopIteration
+        self.current_iter += 1
+        sample = {}
+        for mws in self.matched_weighted_samples_list:
+            sampled_keys = self.rng.choice(
+                mws.samples, size=len(mws.weights), replace=False
+            )
+            for k, w in zip(sampled_keys, mws.weights):
+                sample[k] = w
+        return sample
+
+
+class _SamplerIter(Iterator):
     """
     An iterator to generate samples of a specified size from an
     input iterator
@@ -170,6 +255,57 @@ class _SamplerIter:
         ]
 
 
+class _SamplerWeightedIter(Iterator):
+    """
+    An iterator to generate samples of a specified size from an
+    input iterator
+
+    Parameters
+    ----------
+    sample_from : iterable of str
+        Iterable to sample from
+    input_sample : mapping of str to float or int
+        The input sample to permute the labels of
+    iter_limit : int
+        Number of iterations to complete
+    seed : int or np.rangom.Generator,optional
+        Seed to use for the samples
+
+    Yields
+    ------
+    sample : mapping of str to float or int
+        Sample from `sample_from` of the appropriate size
+    """
+
+    def __init__(
+        self,
+        sample_from: Iterable[str],
+        input_sample: Mapping[str, float | int],
+        iter_limit: int = 500,
+        seed: int | None | np.random.Generator = None,
+    ):
+        self.weights = list(input_sample.values())
+        self.labels = np.array(list(sample_from))
+        if not isinstance(seed, np.random.Generator):
+            seed = np.random.default_rng(seed)
+        self.rng = seed
+        self.iter_limit = iter_limit
+        self.current_iter = 0
+
+    def __iter__(self):
+        self.current_iter = 0
+        return self
+
+    def __next__(self):
+        if self.current_iter >= self.iter_limit:
+            raise StopIteration
+        self.current_iter += 1
+        sample_labels = self.rng.choice(
+            self.labels, size=len(self.weights), replace=False
+        )
+        return {l: w for l, w in zip(sample_labels, self.weights)}
+
+
 def _get_degree_equivalence_classes(network: nx.Graph | nx.DiGraph) -> dict:
     degree_classes = defaultdict(set)
     for n, d in network.degree():
@@ -195,25 +331,37 @@ def _get_assoc_rxn_count_equivalence_classes(
 
 
 class NodeStatisticFunction(Protocol):
-    """Functions which can be used with the `_bootstrap_node_property` function"""
+    """Functions which calculate a statistic for a set of nodes in a network"""
 
     def __call__(
         self, network: nx.Graph | nx.DiGraph, targets: Iterable[str], **kwargs
     ) -> dict[str, float]: ...
 
 
+class WeightedNodeStatisticFunction(Protocol):
+    """Functions which calculate a statistic for a weighted node set in a network"""
+
+    def __call__(
+        self,
+        network: nx.Graph | nx.DiGraph,
+        targets: Mapping[str, float | int],
+        **kwargs,
+    ) -> dict[str, float]: ...
+
+
 def _bootstrap_node_statistic(
     network: nx.Graph | nx.DiGraph,
-    targets: Iterable[str],
-    node_statistic: NodeStatisticFunction,
+    targets: Iterable[str] | Mapping[str, float | int],
+    node_statistic: NodeStatisticFunction | WeightedNodeStatisticFunction,
     *,
     n_samples: int = 500,
+    sample_node_filter: Callable[[str], bool] | set[str] | None = None,
     alternative: Literal["less", "greater", "two-sided"] = "greater",
     replace: bool = False,
     match_degree: bool = True,
     seed: int | None | np.random.Generator = None,
     **kwargs,
-) -> tuple[pd.Series, pd.Series]:
+) -> tuple[dict, dict]:
     """
     Calculate the p-value for a node_statitic by bootstrapping
 
@@ -221,13 +369,21 @@ def _bootstrap_node_statistic(
     ----------
     network : nx.Graph or nx.DiGraph
         The network to bootstrap p-values on
-    targets : iterable of str
-        The set of target nodes to calculate the statistic and p-value for
+    targets : iterable of str or mapping of str to float or int
+        The set of target nodes to calculate the statistic and p-value for,
+        can be weighted or unweighted,
     node_statistic : NodeStatisticFunction
         Function which takes a network and target nodes and returns a statistic for
         each node in the network as a dict of str (node id) to float
     n_samples : int,default=500
         Number of samples to use for calculating the p-values
+    sample_node_filter : callable of node id->bool or set of node ids, optional
+        Filter nodes in the network to consider when sampling.
+        If a Callable, should take node ids as the only argument and return
+        a bool, if True the node will be considered for sampling. If a set, only
+        nodes in the set will be sampled from.
+    sample_from : Iterable of str,optional
+        When sampling, what should be sampled from
     alternative : 'less', 'greater', 'two-sided'
         Alternative hypotheses,
 
@@ -256,24 +412,52 @@ def _bootstrap_node_statistic(
         by node_statistic using the network and targets, and the p-values of
         the sample statistic for each node in the network
     """
+    if sample_node_filter is None:
+        sample_node_filter = set(network.nodes)
+    elif callable(sample_node_filter):
+        sample_node_filter = set(map(sample_node_filter, network.nodes))
+    # Check whether targets are weighted or not
+    if isinstance(targets, Mapping):
+        # Targets are weighted,
+        if match_degree:
+            sampler = _MatchedSamplerWeightedIter(
+                sample_classes=[
+                    ec & sample_node_filter
+                    for ec in _get_degree_equivalence_classes(network).values()
+                ],
+                input_sample=targets,
+                iter_limit=n_samples,
+                seed=seed,
+            )
+        else:
+            sampler = _SamplerWeightedIter(
+                sample_from=sample_node_filter & set(network.nodes),
+                input_sample=targets,
+                iter_limit=n_samples,
+                seed=seed,
+            )
     # Create the sampler which will return the node samples
-    if match_degree:
-        sampler = _MatchedSampleIter(
-            sample_classes=_get_degree_equivalence_classes(network).values(),
-            input_sample=targets,
-            iter_limit=n_samples,
-            replace=replace,
-            seed=seed,
-        )
     else:
-        sampler = _SamplerIter(
-            sample_from=network.nodes,
-            sample_size=len(targets),  # type: ignore
-            iter_limit=n_samples,
-            replace=replace,
-            seed=seed,
-        )
-    sample_statistic = pd.Series(node_statistic(network, targets))
+        if match_degree:
+            sampler = _MatchedSamplerSimpleIter(
+                sample_classes=[
+                    ec & sample_node_filter
+                    for ec in _get_degree_equivalence_classes(network).values()
+                ],
+                input_sample=targets,
+                iter_limit=n_samples,
+                replace=replace,
+                seed=seed,
+            )
+        else:
+            sampler = _SamplerIter(
+                sample_from=sample_node_filter & (network.nodes),
+                sample_size=len(targets),  # type: ignore
+                iter_limit=n_samples,
+                replace=replace,
+                seed=seed,
+            )
+    sample_statistic = pd.Series(node_statistic(network, targets, **kwargs))  # ty: ignore[invalid-argument-type]
     null_distribution = pd.DataFrame(
         np.nan,
         index=range(n_samples),
@@ -282,29 +466,41 @@ def _bootstrap_node_statistic(
     )
     for iter, sample_targets in enumerate(sampler):
         null_distribution.loc[iter] = pd.Series(
-            node_statistic(network, sample_targets), **kwargs
+            node_statistic(network, sample_targets, **kwargs)
         )
-    return sample_statistic, _calc_bootstrap_pvalue(
+    return sample_statistic.to_dict(), _calc_bootstrap_pvalue(
         sample_statistic=sample_statistic,
         null_distribution=null_distribution,
         alternative=alternative,
-    )
+    ).to_dict()
 
 
 class GeneStatisticFunction(Protocol):
-    """Functions which can be used with the `_bootstrap_node_property` function"""
+    """Functions which calculate a statistic for a set of genes in a network"""
 
     def __call__(
         self,
         network: nx.Graph | nx.DiGraph,
         targets: Iterable[str],
-        reaction_to_gene_dict: dict[str, set[str]] | None,
+        reaction_to_gene_dict: dict[str, set[str]],
+        **kwargs,
+    ) -> dict[str, float]: ...
+
+
+class WeightedGeneStatisticFunction(Protocol):
+    """Functions which calculate a statistic for a weighted set of genes in a network"""
+
+    def __call__(
+        self,
+        network: nx.Graph | nx.DiGraph,
+        targets: Mapping[str, float | int],
+        reaction_to_gene_dict: dict[str, set[str]],
         **kwargs,
     ) -> dict[str, float]: ...
 
 
 def _bootstrap_gene_statistic(
-    gene_statistic: GeneStatisticFunction,
+    gene_statistic: GeneStatisticFunction | WeightedGeneStatisticFunction,
     network: nx.Graph | nx.DiGraph,
     targets: Iterable[str],
     model: cobra.Model | None = None,
@@ -318,7 +514,7 @@ def _bootstrap_gene_statistic(
     match_associated_reaction_count: bool = True,
     seed: int | None | np.random.Generator = None,
     **kwargs,
-) -> tuple[pd.Series, pd.Series]:
+) -> tuple[dict, dict]:
     """
     Calculate the p-value for a gene_statitic by bootstrapping
 
@@ -329,8 +525,10 @@ def _bootstrap_gene_statistic(
         mapping reactions to genes
     network : nx.Graph or nx.DiGraph
         The network to bootstrap p-values on
-    targets : iterable of str
-        The set of target nodes to calculate the statistic and p-value for
+    targets : iterable of str or mapping of str to float or int
+        The set of target genes to calculate the statistic and p-value for,
+        can be unweighted (an iterable of gene ids) or weighted (a mapping
+        of gene id to weight)
     gene_statistic : GeneStatisticFunction
         Function which takes a network, a target set of genes, a
         mapping of reactions to genes, and returns a statistic for
@@ -383,32 +581,60 @@ def _bootstrap_gene_statistic(
         essential=essential,
         direction_split=direction_split,
     )
-    # Create the sampler
-    if match_associated_reaction_count:
-        sampler = _MatchedSampleIter(
-            sample_classes=_get_assoc_rxn_count_equivalence_classes(
-                network=network, reaction_to_gene_dict=reaction_to_gene_dict
-            ).values(),
-            input_sample=targets,
-            iter_limit=n_samples,
-            replace=replace,
-            seed=seed,
-        )
+    # Check whether targets are weighted or not
+    if isinstance(targets, Mapping):
+        # Targets are weighted
+        if match_associated_reaction_count:
+            sampler = _MatchedSamplerWeightedIter(
+                sample_classes=_get_assoc_rxn_count_equivalence_classes(
+                    network=network,
+                    reaction_to_gene_dict=reaction_to_gene_dict,
+                ).values(),
+                input_sample=targets,
+                iter_limit=n_samples,
+                seed=seed,
+            )
+        else:
+            network_genes = functools.reduce(
+                lambda x, y: x | y,
+                reaction_to_gene_dict.values(),
+            )
+            sampler = _SamplerWeightedIter(
+                sample_from=network_genes,
+                input_sample=targets,
+                iter_limit=n_samples,
+                seed=seed,
+            )
     else:
-        network_genes = functools.reduce(
-            lambda x, y: x | y, reaction_to_gene_dict.values()
-        )
-        sampler = _SamplerIter(
-            sample_from=network_genes,
-            sample_size=len(set(targets) & network_genes),
-            replace=replace,
-            seed=seed,
-        )
+        # Create the sampler
+        if match_associated_reaction_count:
+            sampler = _MatchedSamplerSimpleIter(
+                sample_classes=_get_assoc_rxn_count_equivalence_classes(
+                    network=network,
+                    reaction_to_gene_dict=reaction_to_gene_dict,
+                ).values(),
+                input_sample=targets,
+                iter_limit=n_samples,
+                replace=replace,
+                seed=seed,
+            )
+        else:
+            network_genes = functools.reduce(
+                lambda x, y: x | y, reaction_to_gene_dict.values()
+            )
+            sampler = _SamplerIter(
+                sample_from=network_genes,
+                sample_size=len(set(targets) & network_genes),
+                replace=replace,
+                iter_limit=n_samples,
+                seed=seed,
+            )
     sample_statistic = pd.Series(
         gene_statistic(
             network=network,
             targets=targets,
             reaction_to_gene_dict=reaction_to_gene_dict,
+            **kwargs,
         )
     )
     null_distribution = pd.DataFrame(
@@ -423,14 +649,14 @@ def _bootstrap_gene_statistic(
                 network,
                 sample_targets,
                 reaction_to_gene_dict=reaction_to_gene_dict,
+                **kwargs,
             ),
-            **kwargs,
         )
-    return sample_statistic, _calc_bootstrap_pvalue(
+    return sample_statistic.to_dict(), _calc_bootstrap_pvalue(
         sample_statistic=sample_statistic,
         null_distribution=null_distribution,
         alternative=alternative,
-    )
+    ).to_dict()
 
 
 def _calc_bootstrap_pvalue(
