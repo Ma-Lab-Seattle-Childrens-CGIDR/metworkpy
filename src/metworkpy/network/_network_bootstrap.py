@@ -1,6 +1,6 @@
 """
-Helper functions for calculating bootstrap p-values for network
-density and centrality metrics
+Helper functions for calculating p-values using permutation tests
+for network density and centrality metrics
 """
 
 
@@ -349,7 +349,7 @@ class WeightedNodeStatisticFunction(Protocol):
     ) -> dict[str, float]: ...
 
 
-def _bootstrap_node_statistic(
+def _node_statistic_permutation_test(
     network: nx.Graph | nx.DiGraph,
     targets: Iterable[str] | Mapping[str, float | int],
     node_statistic: NodeStatisticFunction | WeightedNodeStatisticFunction,
@@ -363,12 +363,12 @@ def _bootstrap_node_statistic(
     **kwargs,
 ) -> tuple[dict, dict]:
     """
-    Calculate the p-value for a node_statitic by bootstrapping
+    Calculate the p-value for a node_statistic using a permutation test
 
     Parameters
     ----------
     network : nx.Graph or nx.DiGraph
-        The network to bootstrap p-values on
+        The network to permutation p-values on
     targets : iterable of str or mapping of str to float or int
         The set of target nodes to calculate the statistic and p-value for,
         can be weighted or unweighted,
@@ -389,13 +389,13 @@ def _bootstrap_node_statistic(
 
         * 'less': The p-value represents the probability of observing the
           a value equal to or lower than the sample statistic if sampling from the
-          bootstrapped null distribution
+          permutation null distribution
         * 'greater': The p-value represents the probability of observing the
           a value equal to or greater than the sample statistic if sampling from
-          the bootstrapped null distribution
+          the permutation null distribution
         * 'two-sided': The p-value represents the probability of observing a value
           at least as extreme as the sample statistic if sampling from the
-          bootstrapped null distribution
+          permutation null distribution
 
     replace : bool,default=False
         Whether to sample with replacement
@@ -468,7 +468,7 @@ def _bootstrap_node_statistic(
         null_distribution.loc[iter] = pd.Series(
             node_statistic(network, sample_targets, **kwargs)
         )
-    return sample_statistic.to_dict(), _calc_bootstrap_pvalue(
+    return sample_statistic.to_dict(), _calculate_permuation_pvalue(
         sample_statistic=sample_statistic,
         null_distribution=null_distribution,
         alternative=alternative,
@@ -499,10 +499,10 @@ class WeightedGeneStatisticFunction(Protocol):
     ) -> dict[str, float]: ...
 
 
-def _bootstrap_gene_statistic(
+def _gene_statistic_permutation_test(
     gene_statistic: GeneStatisticFunction | WeightedGeneStatisticFunction,
     network: nx.Graph | nx.DiGraph,
-    targets: Iterable[str],
+    targets: Iterable[str] | Mapping[str, float | int],
     model: cobra.Model | None = None,
     *,
     reaction_to_gene_set_dict: Mapping[str, set[str]] | None = None,
@@ -516,7 +516,7 @@ def _bootstrap_gene_statistic(
     **kwargs,
 ) -> tuple[dict, dict]:
     """
-    Calculate the p-value for a gene_statitic by bootstrapping
+    Calculate the p-value for a gene_statistic using a permutation test
 
     Parameters
     ----------
@@ -524,7 +524,7 @@ def _bootstrap_gene_statistic(
         The model used when creating the metabolic network, used for
         mapping reactions to genes
     network : nx.Graph or nx.DiGraph
-        The network to bootstrap p-values on
+        The network to calculate permutation p-values on
     targets : iterable of str or mapping of str to float or int
         The set of target genes to calculate the statistic and p-value for,
         can be unweighted (an iterable of gene ids) or weighted (a mapping
@@ -550,13 +550,13 @@ def _bootstrap_gene_statistic(
 
         * 'less': The p-value represents the probability of observing the
           a value equal to or lower than the sample statistic if sampling from the
-          bootstrapped null distribution
+          permutation null distribution
         * 'greater': The p-value represents the probability of observing the
           a value equal to or greater than the sample statistic if sampling from
-          the bootstrapped null distribution
+          the permutation null distribution
         * 'two-sided': The p-value represents the probability of observing a value
           at least as extreme as the sample statistic if sampling from the
-          bootstrapped null distribution
+          permutation null distribution
 
     replace : bool,default=False
         Whether to sample with replacement
@@ -652,14 +652,14 @@ def _bootstrap_gene_statistic(
                 **kwargs,
             ),
         )
-    return sample_statistic.to_dict(), _calc_bootstrap_pvalue(
+    return sample_statistic.to_dict(), _calculate_permuation_pvalue(
         sample_statistic=sample_statistic,
         null_distribution=null_distribution,
         alternative=alternative,
     ).to_dict()
 
 
-def _calc_bootstrap_pvalue(
+def _calculate_permuation_pvalue(
     sample_statistic: pd.Series,
     null_distribution: pd.DataFrame,
     alternative: Literal["less", "greater", "two-sided"] = "greater",

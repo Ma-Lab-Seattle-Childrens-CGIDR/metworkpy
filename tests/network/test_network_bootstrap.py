@@ -8,8 +8,8 @@ import numpy as np
 
 from metworkpy.network import _network_bootstrap
 from metworkpy.network._network_bootstrap import (
-    _bootstrap_gene_statistic,
-    _bootstrap_node_statistic,
+    _gene_statistic_permutation_test,
+    _node_statistic_permutation_test,
 )
 
 
@@ -330,7 +330,7 @@ class TestBootstrapNodeStatistic(unittest.TestCase):
 
         # Perform bootstrapping
         test_node_statistic = TestNodeStatistic()
-        stat, pval = _bootstrap_node_statistic(
+        stat, pval = _node_statistic_permutation_test(
             network=test_network,
             targets=test_targets,
             node_statistic=test_node_statistic,
@@ -408,7 +408,7 @@ class TestBootstrapNodeStatistic(unittest.TestCase):
 
         # Perform bootstrapping
         test_node_statistic = TestNodeStatistic()
-        stat, pval = _bootstrap_node_statistic(
+        stat, pval = _node_statistic_permutation_test(
             network=test_network,
             targets=test_targets,
             node_statistic=test_node_statistic,
@@ -510,7 +510,7 @@ class TestBootstrapNodeStatistic(unittest.TestCase):
 
         # Perform bootstrapping
         test_node_statistic = TestNodeStatistic()
-        stat, pval = _bootstrap_node_statistic(
+        stat, pval = _node_statistic_permutation_test(
             network=test_network,
             targets=test_targets,
             node_statistic=test_node_statistic,
@@ -641,7 +641,7 @@ class TestBootstrapGeneStatistic(unittest.TestCase):
 
         # Perform bootstrapping
         test_gene_statistic = TestGeneStatistic()
-        stat, pval = _bootstrap_gene_statistic(
+        stat, pval = _gene_statistic_permutation_test(
             gene_statistic=test_gene_statistic,
             network=self.test_network,
             targets=test_targets,
@@ -711,7 +711,7 @@ class TestBootstrapGeneStatistic(unittest.TestCase):
 
         # Perform bootstrapping
         test_gene_statistic = TestGeneStatistic()
-        stat, pval = _bootstrap_gene_statistic(
+        stat, pval = _gene_statistic_permutation_test(
             gene_statistic=test_gene_statistic,
             network=self.test_network,
             targets=test_targets,
@@ -780,7 +780,7 @@ class TestBootstrapGeneStatistic(unittest.TestCase):
 
         # Perform bootstrapping
         test_gene_statistic = TestGeneStatistic()
-        stat, pval = _bootstrap_gene_statistic(
+        stat, pval = _gene_statistic_permutation_test(
             gene_statistic=test_gene_statistic,
             network=self.test_network,
             targets=test_targets,
@@ -849,7 +849,7 @@ class TestBootstrapGeneStatistic(unittest.TestCase):
 
         # Perform bootstrapping
         test_gene_statistic = TestGeneStatistic()
-        stat, pval = _bootstrap_gene_statistic(
+        stat, pval = _gene_statistic_permutation_test(
             gene_statistic=test_gene_statistic,
             network=self.test_network,
             targets=test_targets,

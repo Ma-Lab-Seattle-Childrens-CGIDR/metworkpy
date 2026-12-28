@@ -22,8 +22,8 @@ import pandas as pd
 from scipy import stats
 
 from metworkpy.network._network_bootstrap import (
-    _bootstrap_gene_statistic,
-    _bootstrap_node_statistic,
+    _gene_statistic_permutation_test,
+    _node_statistic_permutation_test,
 )
 
 # Local Imports
@@ -225,7 +225,7 @@ def node_target_density(
         )
     # TODO: Fix the typing issues here, the function works but
     # the types are weird because the inconsistent use of Hashable/str/NodeType
-    density, pvalues = _bootstrap_node_statistic(
+    density, pvalues = _node_statistic_permutation_test(
         network=network,
         targets=targets,  # ty: ignore[invalid-argument-type]
         node_statistic=_node_target_density,  # ty: ignore[invalid-argument-type]
@@ -583,7 +583,7 @@ def gene_target_density(
             min_neighborhood=min_neighborhood,
             processes=processes,
         )
-    density, pvalues = _bootstrap_gene_statistic(
+    density, pvalues = _gene_statistic_permutation_test(
         gene_statistic=_gene_target_density,  # ty: ignore[invalid-argument-type]
         network=metabolic_network,
         targets=gene_targets,
