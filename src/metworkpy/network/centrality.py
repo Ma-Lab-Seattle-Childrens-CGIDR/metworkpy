@@ -56,6 +56,7 @@ from typing import Literal, cast
 
 import networkx as nx
 import numpy as np
+import pandas as pd
 from networkx.algorithms.centrality.betweenness import (
     _single_source_dijkstra_path_basic as dijkstra,  # type: ignore
 )
@@ -64,7 +65,13 @@ from networkx.algorithms.centrality.betweenness import (
 )
 
 from metworkpy.network._network_permutation_test import (
+    _ApproxDoubleMatchedSamplerSimpleIter,
     _ApproxMatchedSamplerSimpleIter,
+    _calculate_permuation_pvalue,
+    _DoubleSamplerSimpleNoOverlap,
+    _DoubleSamplerSimpleOverlap,
+    _ExactDoubleMatchedSamplerSimpleNoOverlap,
+    _ExactDoubleMatchedSamplerSimpleOverlap,
     _ExactMatchedSamplerSimpleIter,
     _get_degree_equivalence_classes,
     _node_statistic_permutation_test,
@@ -284,10 +291,12 @@ def closeness_centrality_subset(
         raise ValueError(
             "Unable to perform permutation testing because sources is None"
         )
+    # Handle matching of degree if desired (can be exact or approximate)
     if match_degree and exact_match:
         source_node_sampler = _ExactMatchedSamplerSimpleIter(
             sample_classes=_get_degree_equivalence_classes(network=G),
             input_sample=sources,  # ty: ignore[invalid-argument-type]
+            item_filter=sample_node_filter,
             iter_limit=n_samples,
             replace=False,
             seed=seed,
@@ -296,6 +305,7 @@ def closeness_centrality_subset(
         source_node_sampler = _ApproxMatchedSamplerSimpleIter(
             sample_classes=_get_degree_equivalence_classes(network=G),
             input_sample=sources,  # ty: ignore[invalid-argument-type]
+            item_filter=sample_node_filter,
             iter_limit=n_samples,
             replace=False,
             seed=seed,
@@ -304,6 +314,7 @@ def closeness_centrality_subset(
         source_node_sampler = _SamplerSimpleIter(
             sample_from=G.nodes,
             sample_size=len(list(sources)),
+            item_filter=sample_node_filter,
             iter_limit=n_samples,
             replace=False,
             seed=seed,
@@ -383,10 +394,21 @@ def betweenness_centrality_subset(
     G: nx.Graph | nx.DiGraph,
     sources: Iterable[Hashable] | None = None,
     targets: Iterable[Hashable] | None = None,
+    *,
     normalized=True,
     weight=None,
     endpoints: bool = False,
-) -> dict[Hashable, float]:
+    calculate_pvalue: bool = False,
+    n_samples: int = 500,
+    allow_sample_overlap: bool = True,
+    sample_node_filter: Callable[[str], bool] | set[str] | None = None,
+    alternative: Literal["less", "greater", "two-sided"] = "greater",
+    match_degree: bool = False,
+    exact_match: bool = True,
+    seed: int | None | np.random.Generator = None,
+) -> (
+    dict[Hashable, float] | tuple[dict[Hashable, float], dict[Hashable, float]]
+):
     r"""Compute betweenness centrality for a subset of nodes.
 
     .. math::
@@ -460,34 +482,255 @@ def betweenness_centrality_subset(
        Social Networks 30(2):136-145, 2008.
        https://doi.org/10.1016/j.socnet.2007.11.001
     """
-    betweenness_dict = dict.fromkeys(G, 0.0)  # b[v]=0 for v in G
-    if sources is None:
-        sources = G.nodes
-    if targets is None:
-        targets = G.nodes
-    for s in sources:
-        # single source shortest paths
-        if weight is None:  # use BFS
-            S, P, sigma, _ = shortest_path(G, s)
-        else:  # use Dijkstra's algorithm
-            S, P, sigma, _ = dijkstra(G, s, weight)
-        if endpoints:
-            betweenness_dict = _accumulate_subset_endpoints(
-                betweenness_dict, S, P, sigma, s, targets
+
+    def _betweenness_centrality_subset(
+        G: nx.Graph | nx.DiGraph,
+        sources: Iterable[Hashable] | None = None,
+        targets: Iterable[Hashable] | None = None,
+        normalized=True,
+        weight=None,
+        endpoints: bool = False,
+    ) -> dict[Hashable, float]:
+
+        betweenness_dict = dict.fromkeys(G, 0.0)  # b[v]=0 for v in G
+        if sources is None:
+            sources = G.nodes
+        if targets is None:
+            targets = G.nodes
+        for s in sources:
+            # single source shortest paths
+            if weight is None:  # use BFS
+                S, P, sigma, _ = shortest_path(G, s)
+            else:  # use Dijkstra's algorithm
+                S, P, sigma, _ = dijkstra(G, s, weight)
+            if endpoints:
+                betweenness_dict = _accumulate_subset_endpoints(
+                    betweenness_dict, S, P, sigma, s, targets
+                )
+            else:
+                betweenness_dict = _accumulate_subset_basic(
+                    betweenness_dict, S, P, sigma, s, targets
+                )
+        betweenness_dict = _rescale(
+            betweenness_dict,
+            sources=set(sources),
+            targets=set(targets),
+            normalized=normalized,
+            directed=G.is_directed(),
+            endpoints=endpoints,
+        )
+        return betweenness_dict
+
+    if not calculate_pvalue:
+        return _betweenness_centrality_subset(
+            G=G,
+            sources=sources,
+            targets=targets,
+            normalized=normalized,
+            weight=weight,
+            endpoints=endpoints,
+        )
+    # NOTES:
+    # - Need to handle combinations of allow_sample_overlap, and exact_match
+    # - Need to get two sample sets, these can be overlapping or not
+    #   depending on value of allow_sample_overlap
+    # - If sample overlap is allowed, just sample the nodes separately (i.e.
+    #   create two sampler iterators (of appropriate degree matching)
+    #   and run them to get samples). If overlap is not allowed,
+    #   create a single sample iterator, and split the
+    # - Create a set of iterators which return two node sets, and capture this
+    #   in the _network_bootstrapping, and move the logic there instead of making
+    #   this function enormous
+    # - Also, handle the case when we only have sources or targets
+    #   (just hand None as the other)
+    if sources is None or targets is None:
+        if not allow_sample_overlap:
+            raise ValueError(
+                "If sources or targets is None, can't avoid overlap"
             )
+        if sources is not None:
+            if match_degree and exact_match:
+                source_node_sampler = _ExactMatchedSamplerSimpleIter(
+                    sample_classes=_get_degree_equivalence_classes(network=G),
+                    input_sample=sources,  # ty: ignore[invalid-argument-type]
+                    item_filter=sample_node_filter,
+                    iter_limit=n_samples,
+                    replace=False,
+                    seed=seed,
+                )
+            elif match_degree and not exact_match:
+                source_node_sampler = _ApproxMatchedSamplerSimpleIter(
+                    sample_classes=_get_degree_equivalence_classes(network=G),
+                    input_sample=sources,  # ty: ignore[invalid-argument-type]
+                    item_filter=sample_node_filter,
+                    iter_limit=n_samples,
+                    replace=False,
+                    seed=seed,
+                )
+            else:
+                source_node_sampler = _SamplerSimpleIter(
+                    sample_from=G.nodes,
+                    sample_size=len(list(sources)),
+                    item_filter=sample_node_filter,
+                    iter_limit=n_samples,
+                    replace=False,
+                    seed=seed,
+                )
+
+            def target_node_sampler_fn():
+                while True:
+                    yield None
+
+            target_node_sampler = target_node_sampler_fn()
         else:
-            betweenness_dict = _accumulate_subset_basic(
-                betweenness_dict, S, P, sigma, s, targets
-            )
-    betweenness_dict = _rescale(
-        betweenness_dict,
-        sources=set(sources),
-        targets=set(targets),
-        normalized=normalized,
-        directed=G.is_directed(),
-        endpoints=endpoints,
+            if targets is None:
+                raise ValueError(
+                    "If both sources and targets are None, can't perform permutaiton testing"
+                )
+            if match_degree and exact_match:
+                target_node_sampler = _ExactMatchedSamplerSimpleIter(
+                    sample_classes=_get_degree_equivalence_classes(network=G),
+                    input_sample=targets,  # ty: ignore[invalid-argument-type]
+                    item_filter=sample_node_filter,
+                    iter_limit=n_samples,
+                    replace=False,
+                    seed=seed,
+                )
+            elif match_degree and not exact_match:
+                target_node_sampler = _ApproxMatchedSamplerSimpleIter(
+                    sample_classes=_get_degree_equivalence_classes(network=G),
+                    input_sample=targets,  # ty: ignore[invalid-argument-type]
+                    item_filter=sample_node_filter,
+                    iter_limit=n_samples,
+                    replace=False,
+                    seed=seed,
+                )
+            else:
+                target_node_sampler = _SamplerSimpleIter(
+                    sample_from=G.nodes,
+                    sample_size=len(list(targets)),
+                    item_filter=sample_node_filter,
+                    iter_limit=n_samples,
+                    replace=False,
+                    seed=seed,
+                )
+
+            def source_node_sampler_fn():
+                while True:
+                    yield None
+
+            source_node_sampler = source_node_sampler_fn()
+        node_sample_iterator = zip(source_node_sampler, target_node_sampler)
+    else:
+        # Sources and targets are both not None
+        if match_degree:
+            if allow_sample_overlap:
+                # Match degree, allow overlap
+                if exact_match:
+                    node_sample_iterator = (
+                        _ExactDoubleMatchedSamplerSimpleOverlap(
+                            sample_classes=_get_degree_equivalence_classes(
+                                network=G
+                            ),
+                            input_sample1=sources,  # ty: ignore[invalid-argument-type]
+                            input_sample2=targets,  # ty: ignore[invalid-argument-type]
+                            item_filter=sample_node_filter,
+                            iter_limit=n_samples,
+                            replace=False,
+                            seed=seed,
+                        )
+                    )
+                else:
+                    node_sample_iterator = (
+                        _ApproxDoubleMatchedSamplerSimpleIter(
+                            sample_classes=_get_degree_equivalence_classes(
+                                network=G
+                            ),
+                            input_sample1=sources,  # ty: ignore[invalid-argument-type]
+                            input_sample2=targets,  # ty: ignore[invalid-argument-type]
+                            item_filter=sample_node_filter,
+                            iter_limit=n_samples,
+                            replace=False,
+                            seed=seed,
+                        )
+                    )
+            else:
+                # Match degree, don't allow overlap
+                if exact_match:
+                    node_sample_iterator = (
+                        _ExactDoubleMatchedSamplerSimpleNoOverlap(
+                            sample_classes=_get_degree_equivalence_classes(
+                                network=G
+                            ),
+                            input_sample1=sources,  # ty: ignore[invalid-argument-type]
+                            input_sample2=targets,  # ty: ignore[invalid-argument-type]
+                            iter_limit=n_samples,
+                            replace=False,
+                            seed=seed,
+                        )
+                    )
+                else:
+                    raise ValueError(
+                        "Can't perform approximate degree matching if allow_overlap is False"
+                    )
+        else:
+            if allow_sample_overlap:
+                node_sample_iterator = _DoubleSamplerSimpleOverlap(
+                    sample_from=G.nodes,
+                    sample_size1=len(list(sources)),
+                    sample_size2=len(list(targets)),
+                    item_filter=sample_node_filter,
+                    iter_limit=n_samples,
+                    replace=False,
+                    seed=seed,
+                )
+            else:
+                node_sample_iterator = _DoubleSamplerSimpleNoOverlap(
+                    sample_from=G.nodes,
+                    sample_size1=len(list(sources)),
+                    sample_size2=len(list(targets)),
+                    item_filter=sample_node_filter,
+                    iter_limit=n_samples,
+                    replace=False,
+                    seed=seed,
+                )
+
+    sample_statistic = pd.Series(
+        _betweenness_centrality_subset(
+            G,
+            sources=sources,
+            targets=targets,
+            normalized=normalized,
+            weight=weight,
+            endpoints=endpoints,
+        )
     )
-    return betweenness_dict
+    # Get the approximate null distribution using permutation testing
+    null_distribution = pd.DataFrame(
+        np.nan,
+        index=range(n_samples),
+        columns=sample_statistic.index,
+        dtype="float",
+    )
+    for iter, (sources_sample, targets_sample) in enumerate(
+        node_sample_iterator
+    ):
+        null_distribution.loc[iter] = pd.Series(
+            _betweenness_centrality_subset(
+                G,
+                sources=sources,
+                targets=targets,
+                normalized=normalized,
+                weight=weight,
+                endpoints=endpoints,
+            )
+        )
+    sample_pvalues = _calculate_permuation_pvalue(
+        sample_statistic=sample_statistic,
+        null_distribution=null_distribution,
+        alternative=alternative,
+    )
+    return sample_statistic.to_dict(), sample_pvalues.to_dict()
 
 
 def betweenness_centrality_bipartite_subset(
