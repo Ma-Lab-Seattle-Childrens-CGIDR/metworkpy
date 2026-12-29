@@ -3,24 +3,7 @@ Helper functions for calculating p-values using permutation tests
 for network density and centrality metrics
 """
 
-
-# Design:
-# Want functions which can take either
-# - Network, Reaction List
-# - Network, Model, Gene list
-# along with a function which accepts the network, and gene/reaction lists
-# and return a permuation p-value for each node in the network
-# This will allow for calculating permutation p-values for density, subset closeness, and subset betweenness
-# The last two will account for the inherent betweenness of the nodes, so will no longer have to remove them
-#
-# Want this to be an option for all density metrics, and also for the subset betweenness/closeness (maybe in wrapper instead of main function?)
-#
-# Also, want the option to match the permutations by degree, or number of associated reactions,
-# This could be achieved generically by allowing for a sampling function to receive an iterable of sets,
-# where each set share the desired value (e.g. degree) and the reaction list, it would then sample the
-# appropriate number from each list and return the respective gene/reaction list
-# for efficiency, would want to create an internal structure which associates a number with each set, and samples appropriately,
-# then could create a generator, or an iterator which could be simply iterated through returning the permuted/matched gene or reaction set
+from __future__ import annotations
 
 import functools
 from collections import defaultdict
@@ -775,7 +758,7 @@ def _gene_statistic_permutation_test(
     sample_statistic = pd.Series(
         gene_statistic(
             network=network,
-            targets=targets,
+            targets=targets,  # ty: ignore[invalid-argument-type]
             reaction_to_gene_dict=reaction_to_gene_dict,
             **kwargs,
         )

@@ -2229,7 +2229,7 @@ def get_top_metabolite_pairs(
 def _enforce_threshold(
     data: pd.DataFrame | pd.Series, threshold: float
 ) -> pd.DataFrame | pd.Series:
-    data[(data >= -threshold) & (data <= threshold)] = 0.0  # ty: ignore[invalid-assignment]
+    data[(data >= -threshold) & (data <= threshold)] = 0.0
     return data
 
 
@@ -2311,14 +2311,14 @@ def _remove_currency_metabolites(
         # NOTE: Non-subscriptable ignored as that is handled by the Scipy version check above
         remove_from_rxns_bool = (
             (
-                stoichiometric_matrix[lhs_indices].sum(axis=0) * n_rhs  # ty: ignore[not-subscriptable]
-                + stoichiometric_matrix[rhs_indices].sum(axis=0) * n_lhs  # ty: ignore[not-subscriptable]
+                stoichiometric_matrix[lhs_indices].sum(axis=0) * n_rhs
+                + stoichiometric_matrix[rhs_indices].sum(axis=0) * n_lhs
             )
             == 0.0
-        ) & (np.abs(stoichiometric_matrix[not_indices]).sum(axis=0) > 0)  # ty: ignore[not-subscriptable]
+        ) & (np.abs(stoichiometric_matrix[not_indices]).sum(axis=0) > 0)
         # Remove the reactions
         for idx in itertools.chain(lhs_indices, rhs_indices):
-            stoichiometric_matrix[idx, remove_from_rxns_bool] = 0.0  # ty: ignore[invalid-assignment]
+            stoichiometric_matrix[idx, remove_from_rxns_bool] = 0.0
     if not _check_scipy_version_greater(1, 17, 0):
         stoichiometric_matrix = stoichiometric_matrix.tocoo()
     stoichiometric_matrix.eliminate_zeros()
