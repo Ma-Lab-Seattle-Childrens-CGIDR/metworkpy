@@ -6,8 +6,8 @@ from collections.abc import Iterable, Mapping
 import networkx as nx
 import numpy as np
 
-from metworkpy.network import _network_bootstrap
-from metworkpy.network._network_bootstrap import (
+from metworkpy.network import _network_permutation_test
+from metworkpy.network._network_permutation_test import (
     _gene_statistic_permutation_test,
     _node_statistic_permutation_test,
 )
@@ -24,11 +24,13 @@ class TestMatchedSampler(unittest.TestCase):
         ]
         # 2 from first, 3 from second, 4 from third
         input_sample = ["a", "b", "e", "f", "g", "j", "k", "l", "m"]
-        test_sampler = _network_bootstrap._MatchedSamplerSimpleIter(
-            sample_classes=sample_classes,
-            input_sample=input_sample,
-            replace=False,
-            seed=rng,
+        test_sampler = (
+            _network_permutation_test._ExactMatchedSamplerSimpleIter(
+                sample_classes=sample_classes,
+                input_sample=input_sample,
+                replace=False,
+                seed=rng,
+            )
         )
         for iter, _ in enumerate(test_sampler):
             if iter > 10:
@@ -46,11 +48,13 @@ class TestMatchedSampler(unittest.TestCase):
         ]
         # 2 from first, 3 from second, 4 from third
         input_sample = ["a", "b", "e", "f", "g", "j", "k", "l", "m"]
-        test_permuter = _network_bootstrap._MatchedSamplerSimpleIter(
-            sample_classes=sample_classes,
-            input_sample=input_sample,
-            replace=False,
-            seed=rng,
+        test_permuter = (
+            _network_permutation_test._ExactMatchedSamplerSimpleIter(
+                sample_classes=sample_classes,
+                input_sample=input_sample,
+                replace=False,
+                seed=rng,
+            )
         )
         # Iterate through, at each step the returned permutation should
         # contain the appropriate number from each class
@@ -83,12 +87,14 @@ class TestMatchedSampler(unittest.TestCase):
         ]
         # 2 from first, 3 from second, 4 from third
         input_sample = ["a", "b", "e", "f", "g", "j", "k", "l", "m"]
-        test_sampler = _network_bootstrap._MatchedSamplerSimpleIter(
-            sample_classes=sample_classes,
-            input_sample=input_sample,
-            iter_limit=10,
-            replace=False,
-            seed=rng,
+        test_sampler = (
+            _network_permutation_test._ExactMatchedSamplerSimpleIter(
+                sample_classes=sample_classes,
+                input_sample=input_sample,
+                iter_limit=10,
+                replace=False,
+                seed=rng,
+            )
         )
         samples = []
         for sample in test_sampler:
@@ -116,11 +122,13 @@ class TestMatchedWeightedSampler(unittest.TestCase):
             "l": 3,
             "m": 3,
         }
-        test_sampler = _network_bootstrap._MatchedSamplerWeightedIter(
-            sample_classes=sample_classes,
-            input_sample=input_sample,
-            iter_limit=5,
-            seed=rng,
+        test_sampler = (
+            _network_permutation_test._ExactMatchedSamplerWeightedIter(
+                sample_classes=sample_classes,
+                input_sample=input_sample,
+                iter_limit=5,
+                seed=rng,
+            )
         )
         sample_list = []
         for sample in test_sampler:
@@ -147,11 +155,13 @@ class TestMatchedWeightedSampler(unittest.TestCase):
             "l": 3,
             "m": 3,
         }
-        test_sampler = _network_bootstrap._MatchedSamplerWeightedIter(
-            sample_classes=sample_classes,
-            input_sample=input_sample,
-            iter_limit=20,
-            seed=rng,
+        test_sampler = (
+            _network_permutation_test._ExactMatchedSamplerWeightedIter(
+                sample_classes=sample_classes,
+                input_sample=input_sample,
+                iter_limit=20,
+                seed=rng,
+            )
         )
         for sample in test_sampler:
             # Test that there are the appropriate number from each equivalence class
@@ -182,7 +192,7 @@ class TestSampler(unittest.TestCase):
             "o",
             "p",
         ]
-        test_iter = _network_bootstrap._SamplerIter(
+        test_iter = _network_permutation_test._SamplerSimpleIter(
             sample_from,
             sample_size=sample_size,
             replace=False,
@@ -215,7 +225,7 @@ class TestSampler(unittest.TestCase):
             "o",
             "p",
         ]
-        test_iter = _network_bootstrap._SamplerIter(
+        test_iter = _network_permutation_test._SamplerSimpleIter(
             sample_from,
             sample_size=sample_size,
             iter_limit=20,
@@ -260,7 +270,7 @@ class TestWeightedSampler(unittest.TestCase):
             "l": 3,
             "m": 3,
         }
-        test_iter = _network_bootstrap._SamplerWeightedIter(
+        test_iter = _network_permutation_test._SamplerWeightedIter(
             sample_from, input_sample=input_sample, iter_limit=20, seed=rng
         )
         samples = list(test_iter)
@@ -269,7 +279,7 @@ class TestWeightedSampler(unittest.TestCase):
             self.assertIsInstance(s, dict)
 
 
-class TestBootstrapNodeStatistic(unittest.TestCase):
+class TestPermutationNodeStatistic(unittest.TestCase):
     def test_unweighted(self):
         num_targets = 5
         rng = np.random.default_rng(987687686545678)
@@ -328,7 +338,7 @@ class TestBootstrapNodeStatistic(unittest.TestCase):
         # Get a random set of nodes
         test_targets = rng.choice(node_list, size=num_targets)
 
-        # Perform bootstrapping
+        # Perform permutation test
         test_node_statistic = TestNodeStatistic()
         stat, pval = _node_statistic_permutation_test(
             network=test_network,
@@ -406,7 +416,7 @@ class TestBootstrapNodeStatistic(unittest.TestCase):
             k: 1.0 for k in rng.choice(node_list, size=num_targets)
         }
 
-        # Perform bootstrapping
+        # Perform permutation test
         test_node_statistic = TestNodeStatistic()
         stat, pval = _node_statistic_permutation_test(
             network=test_network,
@@ -508,7 +518,7 @@ class TestBootstrapNodeStatistic(unittest.TestCase):
             "e",
         ]
 
-        # Perform bootstrapping
+        # Perform permutation test
         test_node_statistic = TestNodeStatistic()
         stat, pval = _node_statistic_permutation_test(
             network=test_network,
@@ -531,7 +541,7 @@ class TestBootstrapNodeStatistic(unittest.TestCase):
         self.assertTrue(test_node_statistic.seen_non_initial_target)
 
 
-class TestBootstrapGeneStatistic(unittest.TestCase):
+class TestPermutationGeneStatistic(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.test_network = nx.Graph()
@@ -639,7 +649,7 @@ class TestBootstrapGeneStatistic(unittest.TestCase):
         # Create a target set
         test_targets = ["g1", "g2", "g3", "g4", "g5"]
 
-        # Perform bootstrapping
+        # Perform permutation test
         test_gene_statistic = TestGeneStatistic()
         stat, pval = _gene_statistic_permutation_test(
             gene_statistic=test_gene_statistic,
@@ -709,7 +719,7 @@ class TestBootstrapGeneStatistic(unittest.TestCase):
             "g5": 5.0,
         }
 
-        # Perform bootstrapping
+        # Perform permutation test
         test_gene_statistic = TestGeneStatistic()
         stat, pval = _gene_statistic_permutation_test(
             gene_statistic=test_gene_statistic,
@@ -778,7 +788,7 @@ class TestBootstrapGeneStatistic(unittest.TestCase):
                 # Just return dummy for testing
                 return {n: 1.0 for n in network}
 
-        # Perform bootstrapping
+        # Perform permutation test
         test_gene_statistic = TestGeneStatistic()
         stat, pval = _gene_statistic_permutation_test(
             gene_statistic=test_gene_statistic,
@@ -847,7 +857,7 @@ class TestBootstrapGeneStatistic(unittest.TestCase):
                 # Just return dummy for testing
                 return {n: 1.0 for n in network}
 
-        # Perform bootstrapping
+        # Perform permutation test
         test_gene_statistic = TestGeneStatistic()
         stat, pval = _gene_statistic_permutation_test(
             gene_statistic=test_gene_statistic,

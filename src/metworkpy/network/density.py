@@ -21,7 +21,7 @@ import numpy as np
 import pandas as pd
 from scipy import stats
 
-from metworkpy.network._network_bootstrap import (
+from metworkpy.network._network_permutation_test import (
     _gene_statistic_permutation_test,
     _node_statistic_permutation_test,
 )
@@ -454,10 +454,10 @@ def gene_target_density(
           permutation null distribution
         * 'greater': The p-value represents the probability of observing the
           a value equal to or greater than the sample statistic if sampling from
-          the bootstrapped null distribution
+          the permutation null distribution
         * 'two-sided': The p-value represents the probability of observing a value
           at least as extreme as the sample statistic if sampling from the
-          bootstrapped null distribution
+          permutation null distribution
 
     match_degree : bool,default=True
         When performing the label permuation test, should the nodes in the

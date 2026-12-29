@@ -36,7 +36,7 @@ import pandas as pd
 from metworkpy.network.neighborhoods import _create_rxn_to_gene_set_dict
 
 
-class _MatchedSamplerSimpleIter(Iterator):
+class _ExactMatchedSamplerSimpleIter(Iterator):
     """
     An iterator which generates samples which are matched to the input sample,
     by sampling the appropriate number from each sample class. Used when
@@ -114,7 +114,95 @@ class _MatchedSamplerSimpleIter(Iterator):
         return sample
 
 
-class _MatchedSamplerWeightedIter(Iterator):
+class _ApproxMatchedSamplerSimpleIter(Iterator):
+    """
+    An iterator which generates samples which are approximately matched
+    to the input sample (using probabilities in NumPy's random Generator
+    choice function). Used when the input sample is an iterator of nodes.
+
+    Parameters
+    ----------
+    sample_classes : iterable of set of str
+        The equivalence classes of possible items, where each set represents items which
+        share a property.
+    input_sample : iterable of str
+        The input sample to match the properties of
+    iter_limit : int
+        Number of iterations to complete
+    replace : bool,default=False
+        Whether to sample with replacement or not
+    seed : int or np.random.Generator,optional
+        Seed to use for the permutation to ensure consistency
+
+    Yields
+    ------
+    matched_sample : list[str]
+        A sample of the input sample classes matching the input_sample,
+        that is with the sample number of samples from each of the sample classes
+
+    Notes
+    -----
+    If this is performed without replacement, there will be a systematic difference
+    between the long run proportion of each class, and the proportion in the
+    input_sample. When the number of items to sample from (i.e. the total count
+    of items across all sample classes) is much larger than the size of the input sample,
+    this systematic error due to sampling without replacement is small, but when they are
+    similar in size it can cause significant errors in sampling. A common rule of
+    thumb is that the size of the input sample should be no more than 10% of the
+    size of the total number of items to sample from (i.e. the sum of the
+    sizes of each sample class).
+    """
+
+    def __init__(
+        self,
+        sample_classes: Iterable[Iterable[str]],
+        input_sample: Iterable[str],
+        iter_limit: int = 500,
+        replace: bool = False,
+        seed: int | np.random.Generator | None = None,
+    ):
+        # Setup the random number generator which will
+        # do the permutations
+        if not isinstance(seed, np.random.Generator):
+            seed = np.random.default_rng(seed)
+        self.rng: np.random.Generator = seed
+        self.replace = replace
+        # Store the iter_limit, and current iteration
+        self.iter_limit = iter_limit
+        self.current_iter = 0
+
+        # Create an array of nodes, and probabilities for each
+        # node, the probability is calculated by first weighting
+        # each node as the number of its class in the input_sample
+        # divided by the number of members of the class, and then normalizing
+        # the weights to sum to 1
+        input_sample = set(input_sample)
+        sample_weight_dict = {}
+        for sc in sample_classes:
+            sc = set(sc)
+            weight = float(len(sc & input_sample)) / float(len(sc))
+            for item in sc:
+                sample_weight_dict[item] = weight
+        sample_weight_series = pd.Series(sample_weight_dict, dtype="float")
+        self.sample_from = sample_weight_series.index.to_numpy()
+        self.sample_probs = sample_weight_series.to_numpy()
+        self.sample_probs /= np.sum(self.sample_probs)
+
+    def __iter__(self):
+        self.current_iter = 0
+        return self
+
+    def __next__(self):
+        if self.current_iter >= self.iter_limit:
+            raise StopIteration
+        return list(
+            self.rng.choice(
+                self.sample_from, p=self.sample_probs, replace=self.replace
+            )
+        )
+
+
+class _ExactMatchedSamplerWeightedIter(Iterator):
     """
     An iterator which generates samples which are matched to the input sample,
     by permuting the labels within each sample class. Used when the
@@ -198,7 +286,7 @@ class _MatchedSamplerWeightedIter(Iterator):
         return sample
 
 
-class _SamplerIter(Iterator):
+class _SamplerSimpleIter(Iterator):
     """
     An iterator to generate samples of a specified size from an
     input iterator
@@ -359,6 +447,7 @@ def _node_statistic_permutation_test(
     alternative: Literal["less", "greater", "two-sided"] = "greater",
     replace: bool = False,
     match_degree: bool = True,
+    exact_match: bool = True,
     seed: int | None | np.random.Generator = None,
     **kwargs,
 ) -> tuple[dict, dict]:
@@ -382,8 +471,6 @@ def _node_statistic_permutation_test(
         If a Callable, should take node ids as the only argument and return
         a bool, if True the node will be considered for sampling. If a set, only
         nodes in the set will be sampled from.
-    sample_from : Iterable of str,optional
-        When sampling, what should be sampled from
     alternative : 'less', 'greater', 'two-sided'
         Alternative hypotheses,
 
@@ -402,6 +489,18 @@ def _node_statistic_permutation_test(
     match_degree : bool,default=True
         Should the nodes in the samples used for calculating the null distribution
         have the same degree distribution as the nodes in `targets`
+    exact_match : bool, default=True
+        Whether to use an exact match for the node degree. If True, the nodes in each
+        sample will have exactly the same degree distribution as the nodes in
+        the input sample (assuming match_degree is also True). If False,
+        the nodes will be sampled with probabilities such that the long run
+        degree distribution of nodes across samples will be approximately the same as the
+        input sample. Note that if `replace` is also false, this approximate
+        degree matching will have systematic error due to the sampling probabilities being
+        calculated based on sampling with replacement. A common rule of thumb is that if
+        the sample sample size is less than 10% of the population size (in this case the
+        number of nodes in the network allowed by sample_node_filter) that the sampling
+        without replacement can be assumed to approximate sampling with replacement.
     seed : int or numpy Generator object, optional
         Seed to use for performing sampling from the nodes
 
@@ -418,9 +517,13 @@ def _node_statistic_permutation_test(
         sample_node_filter = set(map(sample_node_filter, network.nodes))
     # Check whether targets are weighted or not
     if isinstance(targets, Mapping):
+        if not exact_match:
+            raise ValueError(
+                "Approximate match is only available for unweighted targets"
+            )
         # Targets are weighted,
         if match_degree:
-            sampler = _MatchedSamplerWeightedIter(
+            sampler = _ExactMatchedSamplerWeightedIter(
                 sample_classes=[
                     ec & sample_node_filter
                     for ec in _get_degree_equivalence_classes(network).values()
@@ -438,8 +541,19 @@ def _node_statistic_permutation_test(
             )
     # Create the sampler which will return the node samples
     else:
-        if match_degree:
-            sampler = _MatchedSamplerSimpleIter(
+        if match_degree and exact_match:
+            sampler = _ExactMatchedSamplerSimpleIter(
+                sample_classes=[
+                    ec & sample_node_filter
+                    for ec in _get_degree_equivalence_classes(network).values()
+                ],
+                input_sample=targets,
+                iter_limit=n_samples,
+                replace=replace,
+                seed=seed,
+            )
+        elif match_degree and not exact_match:
+            sampler = _ApproxMatchedSamplerSimpleIter(
                 sample_classes=[
                     ec & sample_node_filter
                     for ec in _get_degree_equivalence_classes(network).values()
@@ -450,7 +564,7 @@ def _node_statistic_permutation_test(
                 seed=seed,
             )
         else:
-            sampler = _SamplerIter(
+            sampler = _SamplerSimpleIter(
                 sample_from=sample_node_filter & (network.nodes),
                 sample_size=len(targets),  # type: ignore
                 iter_limit=n_samples,
@@ -512,6 +626,7 @@ def _gene_statistic_permutation_test(
     alternative: Literal["less", "greater", "two-sided"] = "greater",
     replace: bool = False,
     match_associated_reaction_count: bool = True,
+    exact_match: bool = True,
     seed: int | None | np.random.Generator = None,
     **kwargs,
 ) -> tuple[dict, dict]:
@@ -564,6 +679,19 @@ def _gene_statistic_permutation_test(
         Should the genes in the samples used for calculating the null distribution
         have the same number of associated reactions in the network as the genes
         in `targets`
+    exact_match : bool,default=True
+        Whether to use an exact match for the associated reaction count. If True,
+        the nodes in each sample will have exactly the same associated reaction count
+        distribution as the nodes in the input sample (assuming match_associated_reaction_count
+        is also True). If False, the genes will be sampled with probabilities such that the
+        long run distribution of associated reaction counts of the genes across samples will
+        be approximately the same as the input sample. Note that this approximate
+        associated reaction count  matching will have systematic error due to the
+        probabilities for sampling being calculated based on sampling with replacement.
+        A common rule of thumb is that if the sample sample size is less than 10% of the
+        population size (in this case the number of genes associated with reactions in the
+        network) that the sampling without replacement can be assumed to approximate
+        sampling with replacement.
     seed : int or numpy Generator object, optional
         Seed to use for performing sampling from the nodes
 
@@ -583,9 +711,13 @@ def _gene_statistic_permutation_test(
     )
     # Check whether targets are weighted or not
     if isinstance(targets, Mapping):
+        if not exact_match:
+            raise ValueError(
+                "Approximate match is only available for unweighted targets"
+            )
         # Targets are weighted
         if match_associated_reaction_count:
-            sampler = _MatchedSamplerWeightedIter(
+            sampler = _ExactMatchedSamplerWeightedIter(
                 sample_classes=_get_assoc_rxn_count_equivalence_classes(
                     network=network,
                     reaction_to_gene_dict=reaction_to_gene_dict,
@@ -607,8 +739,19 @@ def _gene_statistic_permutation_test(
             )
     else:
         # Create the sampler
-        if match_associated_reaction_count:
-            sampler = _MatchedSamplerSimpleIter(
+        if match_associated_reaction_count and exact_match:
+            sampler = _ExactMatchedSamplerSimpleIter(
+                sample_classes=_get_assoc_rxn_count_equivalence_classes(
+                    network=network,
+                    reaction_to_gene_dict=reaction_to_gene_dict,
+                ).values(),
+                input_sample=targets,
+                iter_limit=n_samples,
+                replace=replace,
+                seed=seed,
+            )
+        elif match_associated_reaction_count and not exact_match:
+            sampler = _ApproxMatchedSamplerSimpleIter(
                 sample_classes=_get_assoc_rxn_count_equivalence_classes(
                     network=network,
                     reaction_to_gene_dict=reaction_to_gene_dict,
@@ -622,7 +765,7 @@ def _gene_statistic_permutation_test(
             network_genes = functools.reduce(
                 lambda x, y: x | y, reaction_to_gene_dict.values()
             )
-            sampler = _SamplerIter(
+            sampler = _SamplerSimpleIter(
                 sample_from=network_genes,
                 sample_size=len(set(targets) & network_genes),
                 replace=replace,

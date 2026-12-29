@@ -63,11 +63,12 @@ from networkx.algorithms.centrality.betweenness import (
     _single_source_shortest_path_basic as shortest_path,  # type: ignore
 )
 
-from metworkpy.network._network_bootstrap import (
+from metworkpy.network._network_permutation_test import (
+    _ApproxMatchedSamplerSimpleIter,
+    _ExactMatchedSamplerSimpleIter,
     _get_degree_equivalence_classes,
-    _MatchedSamplerSimpleIter,
     _node_statistic_permutation_test,
-    _SamplerIter,
+    _SamplerSimpleIter,
 )
 
 
@@ -83,6 +84,7 @@ def closeness_centrality_subset(
     sample_node_filter: Callable[[str], bool] | set[str] | None = None,
     alternative: Literal["less", "greater", "two-sided"] = "greater",
     match_degree: bool = False,
+    exact_match: bool = True,
     seed: int | None | np.random.Generator = None,
 ) -> (
     float
@@ -166,6 +168,19 @@ def closeness_centrality_subset(
     match_degree : bool,default=True
         Should the nodes in the samples used for calculating the null distribution
         have the same degree distribution as the nodes in `targets`
+    exact_match : bool, default=True
+        Whether to use an exact match for the node degree. If True, the nodes in each
+        sample will have exactly the same degree distribution as the nodes in
+        the input sample (assuming match_degree is also True). If False,
+        the nodes will be sampled with probabilities such that the long run
+        degree distribution of nodes across samples will be approximately the same as the
+        input sample. Note that if `replace` is also false, this approximate
+        degree matching will have systematic error due to the sampling probabilities being
+        calculated based on sampling with replacement. A common rule of thumb is that if
+        the sample sample size is less than 10% of the population size (in this case the
+        number of nodes in the network allowed by sample_node_filter) that the sampling
+        without replacement can be assumed to approximate sampling with replacement.
+
     seed : int or numpy Generator object, optional
         Seed to use for performing sampling from the nodes
 
@@ -269,8 +284,16 @@ def closeness_centrality_subset(
         raise ValueError(
             "Unable to perform permutation testing because sources is None"
         )
-    if match_degree:
-        source_node_sampler = _MatchedSamplerSimpleIter(
+    if match_degree and exact_match:
+        source_node_sampler = _ExactMatchedSamplerSimpleIter(
+            sample_classes=_get_degree_equivalence_classes(network=G),
+            input_sample=sources,  # ty: ignore[invalid-argument-type]
+            iter_limit=n_samples,
+            replace=False,
+            seed=seed,
+        )
+    elif match_degree and not exact_match:
+        source_node_sampler = _ApproxMatchedSamplerSimpleIter(
             sample_classes=_get_degree_equivalence_classes(network=G),
             input_sample=sources,  # ty: ignore[invalid-argument-type]
             iter_limit=n_samples,
@@ -278,7 +301,7 @@ def closeness_centrality_subset(
             seed=seed,
         )
     else:
-        source_node_sampler = _SamplerIter(
+        source_node_sampler = _SamplerSimpleIter(
             sample_from=G.nodes,
             sample_size=len(list(sources)),
             iter_limit=n_samples,
