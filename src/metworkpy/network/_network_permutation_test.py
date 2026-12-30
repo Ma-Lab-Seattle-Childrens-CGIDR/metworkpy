@@ -216,6 +216,7 @@ class _ApproxMatchedSamplerSimpleIter(Iterator):
         # the weights to sum to 1
         input_sample = set(input_sample)
         sample_weight_dict = {}
+        self.sample_size = len(input_sample)
         for sc in sample_classes:
             # NOTE: Assumes that all samples in input sample can be sampled
             sc = set(filter(filter_fn, sc))
@@ -234,9 +235,13 @@ class _ApproxMatchedSamplerSimpleIter(Iterator):
     def __next__(self):
         if self.current_iter >= self.iter_limit:
             raise StopIteration
+        self.current_iter += 1
         return list(
             self.rng.choice(
-                self.sample_from, p=self.sample_probs, replace=self.replace
+                self.sample_from,
+                p=self.sample_probs,
+                size=self.sample_size,
+                replace=self.replace,
             )
         )
 
@@ -514,7 +519,7 @@ class _SamplerWeightedIter(Iterator):
 # i.e. for betweenness centrality with source and target nodes
 
 
-class _DoubleSamplerSimpleOverlap(Iterator):
+class _DoubleSamplerSimpleOverlapIter(Iterator):
     """
     An iterator which generates two samples of a specified size from
     an input iterator, where the two samples can overlap
@@ -610,7 +615,7 @@ class _DoubleSamplerSimpleOverlap(Iterator):
         )
 
 
-class _DoubleSamplerSimpleNoOverlap(_DoubleSamplerSimpleOverlap):
+class _DoubleSamplerSimpleNoOverlapIter(_DoubleSamplerSimpleOverlapIter):
     """
     An iterator which generates two samples of a specified size from
     an input iterator, where the two samples should not overlap
@@ -659,7 +664,7 @@ class _DoubleSamplerSimpleNoOverlap(_DoubleSamplerSimpleOverlap):
         return sample[: self.sample_size1], sample[self.sample_size1 :]
 
 
-class _ExactDoubleMatchedSamplerSimpleOverlap(Iterator):
+class _ExactDoubleMatchedSamplerSimpleOverlapIter(Iterator):
     """
     An iterator which generates samples which are matched to the input samples,
     by sampling the appropriate number from each sample class, where
@@ -817,7 +822,7 @@ class _ApproxDoubleMatchedSamplerSimpleIter(Iterator):
         return next(self.s1_sampler), next(self.s2_sampler)
 
 
-class _ExactDoubleMatchedSamplerSimpleNoOverlap(Iterator):
+class _ExactDoubleMatchedSamplerSimpleNoOverlapIter(Iterator):
     """
     An iterator which generates samples which are matched to the input samples,
     by sampling the appropriate number from each sample class, where
@@ -905,10 +910,12 @@ class _ExactDoubleMatchedSamplerSimpleNoOverlap(Iterator):
         for c in sample_classes:
             # NOTE: This assumes that all input_samples are allowed to be sampled
             # from, and also that the two input samples don't overlap
-            self.MatchedSamples(
-                s1_count=len(set(c) & input_sample1),
-                s2_count=len(set(c) & input_sample2),
-                samples=np.array(list(filter(filter_fn, c))),
+            self.matched_sample_list.append(
+                self.MatchedSamples(
+                    s1_count=len(set(c) & input_sample1),
+                    s2_count=len(set(c) & input_sample2),
+                    samples=np.array(list(filter(filter_fn, c))),
+                )
             )
 
     def __iter__(self):

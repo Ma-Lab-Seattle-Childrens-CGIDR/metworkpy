@@ -13,23 +13,26 @@ from metworkpy.network._network_permutation_test import (
 )
 
 
-class TestMatchedSampler(unittest.TestCase):
-    def test_iteration(self):
-        rng = np.random.default_rng(7918273981723)
+class TestMatchedSimpleSampler(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.rng = np.random.default_rng(7918273981723)
         # Create the equivalence classes
-        sample_classes = [
+        cls.sample_classes = [
             {"a", "b", "c", "d"},
             {"e", "f", "g", "h", "i"},
             {"j", "k", "l", "m", "n", "o", "p"},
         ]
         # 2 from first, 3 from second, 4 from third
-        input_sample = ["a", "b", "e", "f", "g", "j", "k", "l", "m"]
+        cls.input_sample = ["a", "b", "e", "f", "g", "j", "k", "l", "m"]
+
+    def test_exact_iteration(self):
         test_sampler = (
             _network_permutation_test._ExactMatchedSamplerSimpleIter(
-                sample_classes=sample_classes,
-                input_sample=input_sample,
+                sample_classes=self.sample_classes,
+                input_sample=self.input_sample,
                 replace=False,
-                seed=rng,
+                seed=self.rng,
             )
         )
         for iter, _ in enumerate(test_sampler):
@@ -38,22 +41,13 @@ class TestMatchedSampler(unittest.TestCase):
         else:
             assert False, "Failed to iterate 10 times"
 
-    def test_sample_properties(self):
-        rng = np.random.default_rng(7918273981723)
-        # Create the equivalence classes
-        sample_classes = [
-            {"a", "b", "c", "d"},
-            {"e", "f", "g", "h", "i"},
-            {"j", "k", "l", "m", "n", "o", "p"},
-        ]
-        # 2 from first, 3 from second, 4 from third
-        input_sample = ["a", "b", "e", "f", "g", "j", "k", "l", "m"]
+    def test_exact_sample_properties(self):
         test_permuter = (
             _network_permutation_test._ExactMatchedSamplerSimpleIter(
-                sample_classes=sample_classes,
-                input_sample=input_sample,
+                sample_classes=self.sample_classes,
+                input_sample=self.input_sample,
                 replace=False,
-                seed=rng,
+                seed=self.rng,
             )
         )
         # Iterate through, at each step the returned permutation should
@@ -65,7 +59,7 @@ class TestMatchedSampler(unittest.TestCase):
             num_third = sum("j" <= e <= "p" for e in sample)
 
             # Check that the sample is the correct length
-            self.assertEqual(len(input_sample), len(sample))
+            self.assertEqual(len(self.input_sample), len(sample))
 
             # Check that each has the appropriate number
             self.assertEqual(num_first, 2)
@@ -77,23 +71,14 @@ class TestMatchedSampler(unittest.TestCase):
         else:
             assert False, "Failed to iterate 20 times"
 
-    def test_iter_limit(self):
-        rng = np.random.default_rng(7918273981723)
-        # Create the equivalence classes
-        sample_classes = [
-            {"a", "b", "c", "d"},
-            {"e", "f", "g", "h", "i"},
-            {"j", "k", "l", "m", "n", "o", "p"},
-        ]
-        # 2 from first, 3 from second, 4 from third
-        input_sample = ["a", "b", "e", "f", "g", "j", "k", "l", "m"]
+    def test_exact_iter_limit(self):
         test_sampler = (
             _network_permutation_test._ExactMatchedSamplerSimpleIter(
-                sample_classes=sample_classes,
-                input_sample=input_sample,
+                sample_classes=self.sample_classes,
+                input_sample=self.input_sample,
                 iter_limit=10,
                 replace=False,
-                seed=rng,
+                seed=self.rng,
             )
         )
         samples = []
@@ -101,17 +86,32 @@ class TestMatchedSampler(unittest.TestCase):
             samples.append(len(sample))
         self.assertEqual(len(samples), 10)
 
+    def test_approx_iteration(self):
+        test_sampler = (
+            _network_permutation_test._ApproxMatchedSamplerSimpleIter(
+                sample_classes=self.sample_classes,
+                input_sample=self.input_sample,
+                iter_limit=10,
+                replace=False,
+                seed=self.rng,
+            )
+        )
+        for it, sample in enumerate(test_sampler):
+            self.assertEqual(len(sample), len(self.input_sample))
+        self.assertEqual(it + 1, 10)
+
 
 class TestMatchedWeightedSampler(unittest.TestCase):
-    def test_iteration(self):
-        rng = np.random.default_rng(619287419247)
+    @classmethod
+    def setUpClass(cls):
+        cls.rng = np.random.default_rng(619287419247)
         # Create the equivalence classes
-        sample_classes = [
+        cls.sample_classes = [
             {"a", "b", "c", "d"},
             {"e", "f", "g", "h", "i"},
             {"j", "k", "l", "m", "n", "o", "p"},
         ]
-        input_sample = {
+        cls.input_sample = {
             "a": 1,
             "b": 1,
             "e": 2,
@@ -122,12 +122,15 @@ class TestMatchedWeightedSampler(unittest.TestCase):
             "l": 3,
             "m": 3,
         }
+
+    def test_iteration(self):
+
         test_sampler = (
             _network_permutation_test._ExactMatchedSamplerWeightedIter(
-                sample_classes=sample_classes,
-                input_sample=input_sample,
+                sample_classes=self.sample_classes,
+                input_sample=self.input_sample,
                 iter_limit=5,
-                seed=rng,
+                seed=self.rng,
             )
         )
         sample_list = []
@@ -137,30 +140,13 @@ class TestMatchedWeightedSampler(unittest.TestCase):
         self.assertEqual(len(sample_list), 5)
 
     def test_sample_properties(self):
-        rng = np.random.default_rng(12983102983)
-        # Create the equivalence classes
-        sample_classes = [
-            {"a", "b", "c", "d"},
-            {"e", "f", "g", "h", "i"},
-            {"j", "k", "l", "m", "n", "o", "p"},
-        ]
-        input_sample = {
-            "a": 1,
-            "b": 1,
-            "e": 2,
-            "f": 2,
-            "g": 2,
-            "j": 3,
-            "k": 3,
-            "l": 3,
-            "m": 3,
-        }
+
         test_sampler = (
             _network_permutation_test._ExactMatchedSamplerWeightedIter(
-                sample_classes=sample_classes,
-                input_sample=input_sample,
+                sample_classes=self.sample_classes,
+                input_sample=self.input_sample,
                 iter_limit=20,
-                seed=rng,
+                seed=self.rng,
             )
         )
         for sample in test_sampler:
@@ -171,63 +157,30 @@ class TestMatchedWeightedSampler(unittest.TestCase):
             self.assertEqual(sum(w == 3 for w in sample.values()), 4)
 
 
-class TestSampler(unittest.TestCase):
+class TestSimpleSampler(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.sample_size = 5
+        cls.sample_from = [chr(ord("a") + i) for i in range(16)]
+
     def test_sample_iter(self):
-        sample_size = 5
-        sample_from = [
-            "a",
-            "b",
-            "c",
-            "d",
-            "e",
-            "f",
-            "g",
-            "h",
-            "i",
-            "j",
-            "k",
-            "l",
-            "m",
-            "n",
-            "o",
-            "p",
-        ]
         test_iter = _network_permutation_test._SamplerSimpleIter(
-            sample_from,
-            sample_size=sample_size,
+            self.sample_from,
+            sample_size=self.sample_size,
             replace=False,
             seed=10293,
         )
         for iter, sample in enumerate(test_iter):
-            self.assertEqual(len(sample), sample_size)
+            self.assertEqual(len(sample), self.sample_size)
             if iter > 20:
                 break
         else:
             assert False, "Failed to iterate 20 times"
 
     def test_iter_limit(self):
-        sample_size = 5
-        sample_from = [
-            "a",
-            "b",
-            "c",
-            "d",
-            "e",
-            "f",
-            "g",
-            "h",
-            "i",
-            "j",
-            "k",
-            "l",
-            "m",
-            "n",
-            "o",
-            "p",
-        ]
         test_iter = _network_permutation_test._SamplerSimpleIter(
-            sample_from,
-            sample_size=sample_size,
+            self.sample_from,
+            sample_size=self.sample_size,
             iter_limit=20,
             replace=False,
             seed=10293,
@@ -239,27 +192,11 @@ class TestSampler(unittest.TestCase):
 
 
 class TestWeightedSampler(unittest.TestCase):
-    def test_iteration(self):
-        rng = np.random.default_rng(12983102983)
-        sample_from = [
-            "a",
-            "b",
-            "c",
-            "d",
-            "e",
-            "f",
-            "g",
-            "h",
-            "i",
-            "j",
-            "k",
-            "l",
-            "m",
-            "n",
-            "o",
-            "p",
-        ]
-        input_sample = {
+    @classmethod
+    def setUpClass(cls):
+        cls.rng = np.random.default_rng(12983102983)
+        cls.sample_from = [chr(ord("a") + i) for i in range(16)]
+        cls.input_sample = {
             "a": 1,
             "b": 1,
             "e": 2,
@@ -270,13 +207,180 @@ class TestWeightedSampler(unittest.TestCase):
             "l": 3,
             "m": 3,
         }
+
+    def test_iteration(self):
         test_iter = _network_permutation_test._SamplerWeightedIter(
-            sample_from, input_sample=input_sample, iter_limit=20, seed=rng
+            self.sample_from,
+            input_sample=self.input_sample,
+            iter_limit=20,
+            seed=self.rng,
         )
         samples = list(test_iter)
         self.assertEqual(len(samples), 20)
         for s in samples:
             self.assertIsInstance(s, dict)
+            self.assertEqual(len(s), len(self.input_sample))
+
+
+class TestDoubleSamplers(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        # Set up and random number generator
+        cls.rng = np.random.default_rng(920357)
+        # Create some equivalence classes for the matching methods
+        cls.sample_classes = [
+            {"a", "b", "c", "d"},
+            {"e", "f", "g", "h", "i"},
+            {"j", "k", "l", "m", "n", "o", "p"},
+        ]
+        cls.sample_from = list(
+            functools.reduce(lambda x, y: set(x) | set(y), cls.sample_classes)
+        )
+
+    def test_double_overlap(self):
+        test_iter = _network_permutation_test._DoubleSamplerSimpleOverlapIter(
+            sample_from=self.sample_from,
+            sample_size1=3,
+            sample_size2=4,
+            item_filter=None,
+            iter_limit=20,
+            replace=False,
+            seed=self.rng,
+        )
+        for iter, (s1, s2) in enumerate(test_iter):
+            self.assertEqual(len(s1), 3)
+            self.assertEqual(len(s2), 4)
+        self.assertEqual(iter, 19)  # 19 since 0 indexed
+
+    def test_double_no_overlap(self):
+        test_iter = (
+            _network_permutation_test._DoubleSamplerSimpleNoOverlapIter(
+                sample_from=self.sample_from,
+                sample_size1=3,
+                sample_size2=4,
+                item_filter=None,
+                iter_limit=20,
+                replace=False,
+                seed=self.rng,
+            )
+        )
+        for it, (s1, s2) in enumerate(test_iter):
+            self.assertEqual(len(s1), 3)  # Expected size
+            self.assertEqual(len(s2), 4)  # Expected size
+            self.assertEqual(len(set(s1) & set(s2)), 0)  # No Overlap
+        self.assertEqual(it, 19)  # 19 since 0 indexed
+
+    def test_exact_matched_overlap(self):
+        test_iter = _network_permutation_test._ExactDoubleMatchedSamplerSimpleOverlapIter(
+            sample_classes=self.sample_classes,
+            input_sample1=[
+                "a",
+                "g",
+                "h",
+                "i",
+                "l",
+                "n",
+                "p",
+            ],  # Class Counts: 1,3,3
+            input_sample2=[
+                "c",
+                "d",
+                "e",
+                "f",
+                "j",
+                "o",
+            ],  # Class Counts: 2, 2, 2
+            item_filter=None,
+            iter_limit=20,
+            replace=False,
+            seed=self.rng,
+        )
+        for it, (s1, s2) in enumerate(test_iter):
+            self.assertEqual(len(s1), 7)  # Expected size
+            self.assertEqual(len(s2), 6)  # Expected size
+            # Check the class counts
+            # First Sample
+            self.assertEqual(sum("a" <= x <= "d" for x in s1), 1)
+            self.assertEqual(sum("e" <= x <= "i" for x in s1), 3)
+            self.assertEqual(sum("j" <= x <= "p" for x in s1), 3)
+            # Second Sample
+            self.assertEqual(sum("a" <= x <= "d" for x in s2), 2)
+            self.assertEqual(sum("e" <= x <= "i" for x in s2), 2)
+            self.assertEqual(sum("j" <= x <= "p" for x in s2), 2)
+        self.assertEqual(it, 19)
+
+    def test_exact_matched_no_overlap(self):
+        test_iter = _network_permutation_test._ExactDoubleMatchedSamplerSimpleNoOverlapIter(
+            sample_classes=self.sample_classes,
+            input_sample1=[
+                "a",
+                "g",
+                "h",
+                "i",
+                "l",
+                "n",
+                "p",
+            ],  # Class Counts: 1,3,3
+            input_sample2=[
+                "c",
+                "d",
+                "e",
+                "f",
+                "j",
+                "o",
+            ],  # Class Counts: 2, 2, 2
+            item_filter=None,
+            iter_limit=20,
+            replace=False,
+            seed=self.rng,
+        )
+        for it, (s1, s2) in enumerate(test_iter):
+            self.assertEqual(len(s1), 7)  # Expected size
+            self.assertEqual(len(s2), 6)  # Expected size
+            # Check no overlap
+            self.assertEqual(len(set(s1) & set(s2)), 0)
+            # Check the class counts
+            # First Sample
+            self.assertEqual(sum("a" <= x <= "d" for x in s1), 1)
+            self.assertEqual(sum("e" <= x <= "i" for x in s1), 3)
+            self.assertEqual(sum("j" <= x <= "p" for x in s1), 3)
+            # Second Sample
+            self.assertEqual(sum("a" <= x <= "d" for x in s2), 2)
+            self.assertEqual(sum("e" <= x <= "i" for x in s2), 2)
+            self.assertEqual(sum("j" <= x <= "p" for x in s2), 2)
+        self.assertEqual(it, 19)
+
+    def test_approx_matched_overlap(self):
+        test_iter = (
+            _network_permutation_test._ApproxDoubleMatchedSamplerSimpleIter(
+                sample_classes=self.sample_classes,
+                input_sample1=[
+                    "a",
+                    "g",
+                    "h",
+                    "i",
+                    "l",
+                    "n",
+                    "p",
+                ],  # Class Counts: 1,3,3
+                input_sample2=[
+                    "c",
+                    "d",
+                    "e",
+                    "f",
+                    "j",
+                    "o",
+                ],  # Class Counts: 2, 2, 2
+                item_filter=None,
+                iter_limit=20,
+                replace=False,
+                seed=self.rng,
+            )
+        )
+        for it, (s1, s2) in enumerate(test_iter):
+            self.assertEqual(len(s1), 7)  # Expected size
+            self.assertEqual(len(s2), 6)  # Expected size
+        self.assertEqual(it, 19)
 
 
 class TestPermutationNodeStatistic(unittest.TestCase):
@@ -545,36 +649,7 @@ class TestPermutationGeneStatistic(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.test_network = nx.Graph()
-        cls.test_network.add_nodes_from(
-            [
-                "a",
-                "b",
-                "c",
-                "d",
-                "e",
-                "f",
-                "g",
-                "h",
-                "i",
-                "j",
-                "k",
-                "l",
-                "m",
-                "n",
-                "o",
-                "p",
-                "q",
-                "r",
-                "s",
-                "t",
-                "u",
-                "v",
-                "w",
-                "x",
-                "y",
-                "z",
-            ]
-        )
+        cls.test_network.add_nodes_from([chr(i + ord("a")) for i in range(26)])
         # Setting up so g1-g7 are associated with 2 reactions,
         # and remaining genes are associated with 1
         cls.reaction_to_gene_dict = {

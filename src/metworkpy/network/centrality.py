@@ -68,10 +68,10 @@ from metworkpy.network._network_permutation_test import (
     _ApproxDoubleMatchedSamplerSimpleIter,
     _ApproxMatchedSamplerSimpleIter,
     _calculate_permuation_pvalue,
-    _DoubleSamplerSimpleNoOverlap,
-    _DoubleSamplerSimpleOverlap,
-    _ExactDoubleMatchedSamplerSimpleNoOverlap,
-    _ExactDoubleMatchedSamplerSimpleOverlap,
+    _DoubleSamplerSimpleNoOverlapIter,
+    _DoubleSamplerSimpleOverlapIter,
+    _ExactDoubleMatchedSamplerSimpleNoOverlapIter,
+    _ExactDoubleMatchedSamplerSimpleOverlapIter,
     _ExactMatchedSamplerSimpleIter,
     _get_degree_equivalence_classes,
     _node_statistic_permutation_test,
@@ -628,7 +628,7 @@ def betweenness_centrality_subset(
                 # Match degree, allow overlap
                 if exact_match:
                     node_sample_iterator = (
-                        _ExactDoubleMatchedSamplerSimpleOverlap(
+                        _ExactDoubleMatchedSamplerSimpleOverlapIter(
                             sample_classes=_get_degree_equivalence_classes(
                                 network=G
                             ),
@@ -658,7 +658,7 @@ def betweenness_centrality_subset(
                 # Match degree, don't allow overlap
                 if exact_match:
                     node_sample_iterator = (
-                        _ExactDoubleMatchedSamplerSimpleNoOverlap(
+                        _ExactDoubleMatchedSamplerSimpleNoOverlapIter(
                             sample_classes=_get_degree_equivalence_classes(
                                 network=G
                             ),
@@ -675,7 +675,7 @@ def betweenness_centrality_subset(
                     )
         else:
             if allow_sample_overlap:
-                node_sample_iterator = _DoubleSamplerSimpleOverlap(
+                node_sample_iterator = _DoubleSamplerSimpleOverlapIter(
                     sample_from=G.nodes,
                     sample_size1=len(list(sources)),
                     sample_size2=len(list(targets)),
@@ -685,7 +685,7 @@ def betweenness_centrality_subset(
                     seed=seed,
                 )
             else:
-                node_sample_iterator = _DoubleSamplerSimpleNoOverlap(
+                node_sample_iterator = _DoubleSamplerSimpleNoOverlapIter(
                     sample_from=G.nodes,
                     sample_size1=len(list(sources)),
                     sample_size2=len(list(targets)),
