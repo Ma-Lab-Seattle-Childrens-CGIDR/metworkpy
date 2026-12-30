@@ -7,17 +7,18 @@
 [![Check](https://github.com/Ma-Lab-Seattle-Childrens-CGIDR/metworkpy/actions/workflows/check.yml/badge.svg)](https://github.com/Ma-Lab-Seattle-Childrens-CGIDR/metworkpy/actions/workflows/check.yml)
 
 <!--toc:start-->
-
 - [Welcome to MetworkPy](#welcome-to-metworkpy)
+  - [Documentation](#documentation)
   - [Usage](#usage)
   - [Issues and Pull Requests](#issues-and-pull-requests)
   - [Licensing](#licensing)
   - [References](#references)
     - [iMAT References](#imat-references)
     - [Kullback-Leibler Divergence](#kullback-leibler-divergence)
+    - [MCL Algorithm](#mcl-algorithm)
     - [Mutual Information](#mutual-information)
     - [Permutation Testing](#permutation-testing)
-
+    - [Sampling](#sampling)
 <!--toc:end-->
 
 MetworkPy is a Python library containing tools for working with and analyzing

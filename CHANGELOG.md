@@ -1,8 +1,8 @@
 # Changelog
 
 <!--toc:start-->
-
 - [Changelog](#changelog)
+  - [Version DEV](#version-dev)
   - [Version 0.14.1](#version-0141)
   - [Version 0.14.0](#version-0140)
   - [Version 0.13.2](#version-0132)
@@ -23,8 +23,15 @@
   - [Version 0.2.9](#version-029)
   - [Version 0.2.8](#version-028)
   - [Version 0.2.7](#version-027)
-
 <!--toc:end-->
+
+## Version DEV
+
+- metworkpy.network
+  - Added option for performing permutation testing with the density and subset centrality
+    methods to estimate significance of the density/centrality. This also allows for another
+    option to account for the centrality of nodes in the overall network when evaluating their
+    subset centrality.
 
 ## Version 0.14.1
 
