@@ -164,6 +164,7 @@ class TestCentralitySubset(unittest.TestCase):
         self.assertIsInstance(centrality, dict)
         self.assertIsInstance(pvalues, dict)
         # Must be same length
+        self.assertEqual(len(centrality), len(pvalues))
         # All p-values should be between 0 and 1
         for p in pvalues.values():
             self.assertGreaterEqual(p, 0.0)
@@ -254,6 +255,18 @@ class TestCentralitySubset(unittest.TestCase):
             allow_sample_overlap=False,
         )
         self.basic_permutation_checks(betweenness, pvalues)
+        # Check that no overlap, approximate degree matching raises a value error
+        with self.assertRaises(ValueError):
+            _ = betweenness_centrality_subset(
+                self.random_graph,
+                sources=test_sources,
+                targets=test_targets,
+                calculate_pvalue=True,
+                n_samples=50,
+                match_degree=True,
+                exact_match=False,
+                allow_sample_overlap=False,
+            )
 
 
 class TestRescale(unittest.TestCase):
@@ -469,6 +482,103 @@ class TestCentralityBipartiteSubset(unittest.TestCase):
             )
         )
         pd.testing.assert_series_equal(btwn_bipart[btwn.index], btwn)
+
+    def basic_permutation_checks(self, centrality, pvalues):
+        self.assertIsInstance(centrality, dict)
+        self.assertIsInstance(pvalues, dict)
+
+        self.assertEqual(len(centrality), len(pvalues))
+
+        for p in pvalues.values():
+            self.assertGreaterEqual(p, 0.0)
+            self.assertLessEqual(p, 1.0)
+
+    def test_permutation_test(self):
+        rng = np.random.default_rng(4612891723)
+        # Get random sources/targets
+        test_nodes = list(
+            rng.choice(self.textbook_reactions, 20, replace=False)
+        )
+        test_sources = test_nodes[:12]
+        test_targets = test_nodes[12:]
+        test_graph = self.textbook_network
+        test_node_partition = self.textbook_reactions
+        # With Defaults
+        btwn, pval = betweenness_centrality_bipartite_subset(
+            test_graph,
+            node_partition=test_node_partition,
+            sources=test_sources,
+            targets=test_targets,
+            calculate_pvalue=True,
+            n_samples=50,
+        )
+        self.basic_permutation_checks(btwn, pval)
+
+        # With match degree exact
+        btwn, pval = betweenness_centrality_bipartite_subset(
+            test_graph,
+            node_partition=test_node_partition,
+            sources=test_sources,
+            targets=test_targets,
+            calculate_pvalue=True,
+            n_samples=50,
+            match_degree=True,
+            exact_match=True,
+        )
+        self.basic_permutation_checks(btwn, pval)
+
+        # With match degree approx
+        btwn, pval = betweenness_centrality_bipartite_subset(
+            test_graph,
+            node_partition=test_node_partition,
+            sources=test_sources,
+            targets=test_targets,
+            calculate_pvalue=True,
+            n_samples=50,
+            match_degree=True,
+            exact_match=False,
+        )
+        self.basic_permutation_checks(btwn, pval)
+
+        # With no overlap
+        btwn, pval = betweenness_centrality_bipartite_subset(
+            test_graph,
+            node_partition=test_node_partition,
+            sources=test_sources,
+            targets=test_targets,
+            calculate_pvalue=True,
+            n_samples=50,
+            allow_sample_overlap=False,
+        )
+        self.basic_permutation_checks(btwn, pval)
+
+        # With no overlap, match degree exact
+        btwn, pval = betweenness_centrality_bipartite_subset(
+            test_graph,
+            node_partition=test_node_partition,
+            sources=test_sources,
+            targets=test_targets,
+            calculate_pvalue=True,
+            n_samples=50,
+            match_degree=True,
+            exact_match=True,
+            allow_sample_overlap=False,
+        )
+        self.basic_permutation_checks(btwn, pval)
+
+        # Check that no overlap with match degree approx raises error
+        with self.assertRaises(ValueError):
+            _ = betweenness_centrality_bipartite_subset(
+                test_graph,
+                node_partition=test_node_partition,
+                sources=test_sources,
+                targets=test_targets,
+                calculate_pvalue=True,
+                n_samples=50,
+                match_degree=True,
+                exact_match=False,
+                allow_sample_overlap=False,
+            )
 
 
 if __name__ == "__main__":
