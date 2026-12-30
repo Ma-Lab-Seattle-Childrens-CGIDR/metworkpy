@@ -1,4 +1,6 @@
-"""Module for finding the density of targets on a graph."""
+"""
+Module for finding the density of targets on a graph.
+"""
 
 # Standard Library Imports
 from __future__ import annotations
@@ -19,6 +21,11 @@ import numpy as np
 import pandas as pd
 from scipy import stats
 
+from metworkpy.network._network_permutation_test import (
+    _gene_statistic_permutation_test,
+    _node_statistic_permutation_test,
+)
+
 # Local Imports
 from metworkpy.network.neighborhoods import (
     NodeType,
@@ -36,15 +43,25 @@ DEFAULT_RADIUS = 2
 def node_target_density(
     network: nx.Graph | nx.DiGraph,
     targets: Iterable[Hashable] | Mapping[Hashable, float | int] | pd.Series,
+    *,
     radius: int = DEFAULT_RADIUS,
     nodes: Iterable[NodeType] | None = None,
-    *,
+    calculate_pvalue: bool = False,
+    n_samples: int = 500,
+    sample_node_filter: Callable[[NodeType], bool]
+    | set[NodeType]
+    | None = None,
+    alternative: Literal["less", "greater", "two-sided"] = "greater",
+    match_degree: bool = True,
+    seed: int | None | np.random.Generator = None,
     node_filter: Callable[[NodeType], bool] | set[NodeType] | None = None,
     weight: str | None = None,
     include_node: bool = True,
     min_neighborhood: int = 1,
     processes: int | None = None,
-) -> dict[NodeType, float]:
+) -> (
+    dict[NodeType, float] | tuple[dict[NodeType, float], dict[NodeType, float]]
+):
     """
     Find the target density for different nodes in the graph. See note for
     details.
@@ -68,6 +85,39 @@ def node_target_density(
     nodes : iterable of hashable, optional
         Subset of nodes to find the density for, if not provided defaults
         to all of the nodes in the network
+    calculate_pvalue : bool,default=False
+        Whether to use a label permutation test to approximate the
+        significance of the density statistics for each node. If True,
+        `n_samples` number of random node samples of the same size as targets
+        will be taken, and the density calculated using these samples
+        will be used to approximate a null distribution for the density statistic,
+        and this null distirbution will be used to calculate a p-value for each
+        node's density.
+    n_samples : int,default=500
+        Number of samples to use for estimating the significance of the density
+        (ignored unless `calculate_pvalue` is True).
+    alternative : 'less', 'greater', 'two-sided'
+        Alternative hypotheses when calculating p-value (ignored unless
+        `calculate_pvalue` is True):
+
+        * 'less': The p-value represents the probability of observing the
+          a value equal to or lower than the sample statistic if sampling from the
+          permutation null distribution
+        * 'greater': The p-value represents the probability of observing the
+          a value equal to or greater than the sample statistic if sampling from
+          the permutation null distribution
+        * 'two-sided': The p-value represents the probability of observing a value
+          at least as extreme as the sample statistic if sampling from the
+          permutation null distribution
+
+    match_degree : bool,default=True
+        When performing the label permuation test, should the nodes in the
+        samples used for calculating the null distribution
+        have the same degree distribution as the nodes in `targets`
+       (ignored unless `calculate_pvalue` is True)
+    seed : int or numpy Generator object, optional
+        Seed to use for sampling from the nodes when performing the
+        label permutation test
     node_filter : callable of node id->bool or set of node ids, optional
         Filter nodes in the network to consider when finding neighborhoods.
         If a Callable, should take node ids as the only argument and return
@@ -99,7 +149,22 @@ def node_target_density(
     away are checked for targets. The total number of targets, or the sum of the
     targets found (in the case of dict or Series input) divided by the number of nodes
     within that radius is the density for a particular node.
+
+    If `calculate_pvalue` is True, a label permutation test is used to estimate a
+    p-value for the density statistic. A random sample of the nodes is taken
+    `n_samples` numbers of times, and each sample is used as the `targets`
+    to calculate the density for the other nodes in the network. These
+    densities are used to create an approximate null distribution for the density
+    at each node (each node has a seperate null distribution so that
+    the topology of the node is reflected in the estimated p-value). Using
+    these null distributions, a p-value is calcualted for the density at each node in
+    the network.
     """
+    # NOTE: Currently the parallelism is handled within the
+    # internal _node_target_density function, and is used to split
+    # the neighborhoods up to find the density. It might be more
+    # efficient when calculating the p-value to move the multiprocessing
+    # to performing the sampling/null distribution calculations instead
     if isinstance(targets, pd.Series):
         targets = targets.to_dict()
     elif isinstance(targets, dict):
@@ -115,23 +180,71 @@ def node_target_density(
         f"Targets must be a dict, but received: {type(targets)}"
     )
 
-    def _get_density(node_ids: set[NodeType]):
-        if len(node_ids) < min_neighborhood:
-            return 0.0
-        return float(
-            sum(cast(dict, targets).get(n, 0.0) for n in node_ids)
-        ) / len(node_ids)
+    def _node_target_density(
+        network: nx.Graph | nx.DiGraph,
+        targets: Mapping[Hashable, float | int],
+        *,
+        radius: int = DEFAULT_RADIUS,
+        nodes: Iterable[NodeType] | None = None,
+        node_filter: Callable[[NodeType], bool] | set[NodeType] | None = None,
+        weight: str | None = None,
+        include_node: bool = True,
+        min_neighborhood: int = 1,
+        processes: int | None = None,
+    ) -> dict[NodeType, float]:
 
-    return neighborhood_map(
-        _get_density,
+        def _get_density(node_ids: set[NodeType]):
+            if len(node_ids) < min_neighborhood:
+                return 0.0
+            return float(
+                sum(cast(dict, targets).get(n, 0.0) for n in node_ids)
+            ) / len(node_ids)
+
+        return neighborhood_map(
+            _get_density,
+            network=network,
+            radius=radius,
+            nodes=nodes,
+            node_filter=node_filter,
+            weight=weight,
+            include_node=include_node,
+            processes=processes,
+        )
+
+    if not calculate_pvalue:
+        return _node_target_density(
+            network=network,
+            targets=targets,  # ty: ignore[invalid-argument-type]
+            radius=radius,
+            nodes=nodes,
+            node_filter=node_filter,
+            weight=weight,
+            include_node=include_node,
+            min_neighborhood=min_neighborhood,
+            processes=processes,
+        )
+    # TODO: Fix the typing issues here, the function works but
+    # the types are weird because the inconsistent use of Hashable/str/NodeType
+    density, pvalues = _node_statistic_permutation_test(
         network=network,
+        targets=targets,  # ty: ignore[invalid-argument-type]
+        node_statistic=_node_target_density,  # ty: ignore[invalid-argument-type]
+        n_samples=n_samples,
+        sample_node_filter=sample_node_filter,  # ty: ignore[invalid-argument-type]
+        alternative=alternative,
+        replace=False,
+        match_degree=match_degree,
+        seed=seed,
+        # **Kwargs passed through to _node_target_density
         radius=radius,
         nodes=nodes,
         node_filter=node_filter,
         weight=weight,
         include_node=include_node,
+        min_neighborhood=min_neighborhood,
         processes=processes,
     )
+    return density, pvalues
 
 
 def node_target_enrichment(
@@ -285,7 +398,12 @@ def gene_target_density(
     gene_targets: pd.Series | Iterable[str] | Mapping[str, float],
     metabolic_model: cobra.Model | None = None,
     *,
+    calculate_pvalue: bool = False,
+    n_samples: int = 500,
     reaction_to_gene_set_dict: Mapping[NodeType, set[str]] | None = None,
+    alternative: Literal["less", "greater", "two-sided"] = "greater",
+    match_number_associated_reactions: bool = True,
+    seed: int | None | np.random.Generator = None,
     direction_split: bool = False,
     radius: int = DEFAULT_RADIUS,
     essential: bool = False,
@@ -295,7 +413,9 @@ def gene_target_density(
     include_node: bool = True,
     min_neighborhood: int = 1,
     processes: int | None = None,
-) -> dict[NodeType, float]:
+) -> (
+    dict[NodeType, float] | tuple[dict[NodeType, float], dict[NodeType, float]]
+):
     """
     Determine the density of gene targets in the neighborhood of a nodes
     within a metabolic network
@@ -314,6 +434,39 @@ def gene_target_density(
         with values corresponding to weight.
     metabolic_model : cobra.Model, optional
         Metabolic model from which the metabolic network was constructed
+    calculate_pvalue : bool,default=False
+        Whether to use a label permutation test to approximate the
+        significance of the density statistics for each node. If True,
+        `n_samples` number of random gene samples of the same size as targets
+        will be taken, and the density calculated using these samples
+        will be used to approximate a null distribution for the density statistic,
+        and this null distirbution will be used to calculate a p-value for each
+        node's density.
+    n_samples : int,default=500
+        Number of samples to use for estimating the significance of the density
+        (ignored unless `calculate_pvalue` is True).
+    alternative : 'less', 'greater', 'two-sided'
+        Alternative hypotheses when calculating p-value (ignored unless
+        `calculate_pvalue` is True):
+
+        * 'less': The p-value represents the probability of observing the
+          a value equal to or lower than the sample statistic if sampling from the
+          permutation null distribution
+        * 'greater': The p-value represents the probability of observing the
+          a value equal to or greater than the sample statistic if sampling from
+          the permutation null distribution
+        * 'two-sided': The p-value represents the probability of observing a value
+          at least as extreme as the sample statistic if sampling from the
+          permutation null distribution
+
+    match_degree : bool,default=True
+        When performing the label permuation test, should the nodes in the
+        samples used for calculating the null distribution
+        have the same degree distribution as the nodes in `targets`
+       (ignored unless `calculate_pvalue` is True)
+    seed : int or numpy Generator object, optional
+        Seed to use for sampling from the nodes when performing the
+        label permutation test
     reaction_to_gene_set_dict : dict of reaction id to sets of gene ids, optional
         Map between reaction ids and sets of gene ids. Must provide at least one of
         `model` or `reaction_to_gene_set_dict`, `reaction_to_gene_set_dict`
@@ -374,28 +527,85 @@ def gene_target_density(
             raise TypeError(
                 f"`gene_targets` should be a pandas Series, dict, or iterable but received a {type(gene_targets)}"
             )
+    assert isinstance(gene_targets, Mapping)
 
-    def _get_density(gene_ids: set[NodeType]):
-        if len(gene_ids) < min_neighborhood:
-            return 0.0
-        return float(
-            sum(cast(dict, gene_targets).get(g, 0.0) for g in gene_ids)
-        ) / len(gene_ids)
+    def _gene_target_density(
+        network: nx.Graph | nx.DiGraph,
+        targets: Mapping[str, float],
+        metabolic_model: cobra.Model | None = None,
+        *,
+        reaction_to_gene_dict: Mapping[NodeType, set[str]] | None = None,
+        direction_split: bool = False,
+        radius: int = DEFAULT_RADIUS,
+        essential: bool = False,
+        nodes: Iterable[NodeType] | None = None,
+        node_filter: Callable[[NodeType], bool] | set[NodeType] | None = None,
+        weight: str | None = None,
+        include_node: bool = True,
+        min_neighborhood: int = 1,
+        processes: int | None = None,
+    ):
+        def _get_density(gene_ids: set[NodeType]):
+            if len(gene_ids) < min_neighborhood:
+                return 0.0
+            return float(
+                sum(cast(dict, targets).get(g, 0.0) for g in gene_ids)
+            ) / len(gene_ids)
 
-    return gene_neighborhood_map(
-        _get_density,
+        return gene_neighborhood_map(
+            _get_density,
+            network=network,
+            model=metabolic_model,
+            reaction_to_gene_set_dict=reaction_to_gene_dict,
+            direction_split=direction_split,
+            radius=radius,
+            essential=essential,
+            nodes=nodes,
+            node_filter=node_filter,
+            weight=weight,
+            include_node=include_node,
+            processes=processes,
+        )
+
+    if not calculate_pvalue:
+        return _gene_target_density(
+            network=metabolic_network,
+            targets=gene_targets,
+            metabolic_model=metabolic_model,
+            reaction_to_gene_dict=reaction_to_gene_set_dict,
+            direction_split=direction_split,
+            radius=radius,
+            essential=essential,
+            nodes=nodes,
+            node_filter=node_filter,
+            weight=weight,
+            include_node=include_node,
+            min_neighborhood=min_neighborhood,
+            processes=processes,
+        )
+    density, pvalues = _gene_statistic_permutation_test(
+        gene_statistic=_gene_target_density,  # ty: ignore[invalid-argument-type]
         network=metabolic_network,
+        targets=gene_targets,
         model=metabolic_model,
-        reaction_to_gene_set_dict=reaction_to_gene_set_dict,
+        reaction_to_gene_set_dict=reaction_to_gene_set_dict,  # ty: ignore[invalid-argument-type]
         direction_split=direction_split,
-        radius=radius,
         essential=essential,
+        n_samples=n_samples,
+        alternative=alternative,
+        replace=False,
+        match_associated_reaction_count=match_number_associated_reactions,
+        seed=seed,
+        # Kwargs
+        radius=radius,
         nodes=nodes,
         node_filter=node_filter,
         weight=weight,
         include_node=include_node,
+        min_neighborhood=min_neighborhood,
         processes=processes,
     )
+    return density, pvalues
 
 
 def gene_target_enrichment(

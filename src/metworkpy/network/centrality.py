@@ -1,7 +1,11 @@
 # The code for closeness_centrality_subset, betweenness_centrality_subset,
 # _rescale, and _accumulate_subset is a modified
 # version of the NetworkX closeness_centrality, betweenness_centrality_subset,
-# _rescale, and _accumulate_subset functions respectively.
+# _rescale, and _accumulate_subset functions respectively. Licensed
+# under the BSD-3-Clause license reproduced below.
+# The code was modified to change the scaling (so that the scale factor depends
+# on the size of the subset), and to include the option for performing
+# a permutation test to calculate a p-value for the centrality.
 # NetworkX is licensed under the BSD-3-Clause license
 # Reproduced below
 # Copyright (c) 2004-2025, NetworkX Developers
@@ -38,7 +42,7 @@
 # (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 # OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 """
-Submodule containing functions for finding centrality
+Sub-module containing functions for finding centrality
 of nodes in a network
 """
 
@@ -47,11 +51,12 @@ from __future__ import annotations
 import functools
 import itertools
 from collections import defaultdict
-from collections.abc import Hashable, Iterable
-from typing import cast
+from collections.abc import Callable, Hashable, Iterable, Mapping
+from typing import Literal, cast
 
 import networkx as nx
 import numpy as np
+import pandas as pd
 from networkx.algorithms.centrality.betweenness import (
     _single_source_dijkstra_path_basic as dijkstra,  # type: ignore
 )
@@ -59,19 +64,42 @@ from networkx.algorithms.centrality.betweenness import (
     _single_source_shortest_path_basic as shortest_path,  # type: ignore
 )
 
+from metworkpy.network._network_permutation_test import (
+    _ApproxMatchedSamplerSimpleIter,
+    _calculate_permuation_pvalue,
+    _ExactMatchedSamplerSimpleIter,
+    _get_betweenness_node_sampler,
+    _get_degree_equivalence_classes,
+    _node_statistic_permutation_test,
+    _SamplerSimpleIter,
+)
+
 
 def closeness_centrality_subset(
     G: nx.Graph | nx.DiGraph,
     sources: Iterable[Hashable] | None = None,
     u: Hashable | None = None,
+    *,
     distance: Hashable | None = None,
     wf_improved: bool = True,
-) -> float | dict[Hashable, float]:
+    calculate_pvalue: bool = False,
+    n_samples: int = 500,
+    sample_node_filter: Callable[[str], bool] | set[str] | None = None,
+    alternative: Literal["less", "greater", "two-sided"] = "greater",
+    match_degree: bool = False,
+    exact_match: bool = True,
+    seed: int | None | np.random.Generator = None,
+) -> (
+    float
+    | dict[Hashable, float]
+    | tuple[float, float]
+    | tuple[dict[Hashable, float], dict[Hashable, float]]
+):
     r"""Compute closeness centrality for nodes, considering only paths
     to a subset of other nodes.
 
     Subset closeness centrality, based on closeness centrality [1]_, of a
-    node `u` is the reciprocal of the avergage shortest path distance
+    node `u` is the reciprocal of the average shortest path distance
     to `u` over all reachable nodes which are in `sources`
 
     .. math::
@@ -102,23 +130,62 @@ def closeness_centrality_subset(
     ----------
     G : graph
       A NetworkX graph
-
     sources : list of nodes, optional
         The nodes to use as sources for the shortest paths in closeness
-
     u : node, optional
       Return only the value for node u
-
     distance : edge attribute key, optional (default=None)
       Use the specified edge attribute as the edge distance in shortest
       path calculations.  If `None` (the default) all edges have a distance of 1.
       Absent edge attributes are assigned a distance of 1. Note that no check
       is performed to ensure that edges have the provided attribute.
-
     wf_improved : bool, optional (default=True)
       If True, scale by the fraction of nodes reachable. This gives the
       Wasserman and Faust improved formula. For single component graphs
       it is the same as the original formula.
+    calculate_pvalue : bool, default=True
+      Whether to use permutation testing to calculate p-values for
+      the subset closeness centrality for each node
+    n_samples : int,default=500
+        Number of samples to use for calculating the p-values
+    sample_node_filter : callable of node id->bool or set of node ids, optional
+        Filter nodes in the network to consider when sampling.
+        If a Callable, should take node ids as the only argument and return
+        a bool, if True the node will be considered for sampling. If a set, only
+        nodes in the set will be sampled from.
+    sample_from : Iterable of str,optional
+        When sampling, what should be sampled from
+    alternative : 'less', 'greater', 'two-sided'
+        Alternative hypotheses,
+
+        * 'less': The p-value represents the probability of observing the
+          a value equal to or lower than the sample statistic if sampling from the
+          permutation null distribution
+        * 'greater': The p-value represents the probability of observing the
+          a value equal to or greater than the sample statistic if sampling from
+          the permutation null distribution
+        * 'two-sided': The p-value represents the probability of observing a value
+          at least as extreme as the sample statistic if sampling from the
+          permutation null distribution
+
+    match_degree : bool,default=True
+        Should the nodes in the samples used for calculating the null distribution
+        have the same degree distribution as the nodes in `targets`
+    exact_match : bool, default=True
+        Whether to use an exact match for the node degree. If True, the nodes in each
+        sample will have exactly the same degree distribution as the nodes in
+        the input sample (assuming match_degree is also True). If False,
+        the nodes will be sampled with probabilities such that the long run
+        degree distribution of nodes across samples will be approximately the same as the
+        input sample. Note that if `replace` is also false, this approximate
+        degree matching will have systematic error due to the sampling probabilities being
+        calculated based on sampling with replacement. A common rule of thumb is that if
+        the sample sample size is less than 10% of the population size (in this case the
+        number of nodes in the network allowed by sample_node_filter) that the sampling
+        without replacement can be assumed to approximate sampling with replacement.
+
+    seed : int or numpy Generator object, optional
+        Seed to use for performing sampling from the nodes
 
     Returns
     -------
@@ -157,57 +224,189 @@ def closeness_centrality_subset(
        Social Network Analysis: Methods and Applications, 1994,
        Cambridge University Press.
     """
-    if G.is_directed():
-        assert isinstance(G, nx.DiGraph), "NetworkX is_directed failed"
-        G = G.reverse()
-    if distance is not None:
-        # use Dijkstra's algorithm with specified attribute as edge weight
-        path_length = functools.partial(
-            nx.single_source_dijkstra_path_length, weight=distance
+
+    def _closeness_centrality_subset(
+        G: nx.Graph | nx.DiGraph,
+        sources: Iterable[Hashable] | None = None,
+        u: Hashable | None = None,
+        *,
+        distance: Hashable | None = None,
+        wf_improved: bool = True,
+    ):
+        if G.is_directed():
+            assert isinstance(G, nx.DiGraph), "NetworkX is_directed failed"
+            G = G.reverse()
+        if distance is not None:
+            # use Dijkstra's algorithm with specified attribute as edge weight
+            path_length = functools.partial(
+                nx.single_source_dijkstra_path_length, weight=distance
+            )
+        else:
+            path_length = nx.single_source_shortest_path_length
+        if u is None:
+            nodes = G.nodes
+        else:
+            nodes = [u]
+        assert isinstance(nodes, Iterable), (
+            "Can't iterate over nodes in the network"
+        )
+        if sources is None:
+            sources = cast(Iterable, G.nodes)
+        sources_set = set(sources)
+        closeness_dict = {}
+        target_count = len(sources_set)
+        for n in nodes:
+            sp = path_length(G, n)  # ty: ignore[missing-argument]
+            totsp = 0.0
+            reachable_targets = 0.0
+            for id, length in sp.items():
+                if id in sources_set:
+                    totsp += length
+                    reachable_targets += 1.0
+            _closeness_centrality = 0.0
+            if totsp > 0.0 and target_count > 1:
+                _closeness_centrality = (reachable_targets - 1.0) / totsp
+                # normalize to number of nodes-1 in connected part
+                if wf_improved:
+                    s = (reachable_targets - 1.0) / (target_count - 1)
+                    _closeness_centrality *= s
+            closeness_dict[n] = _closeness_centrality
+        if u is not None:
+            return closeness_dict[u]
+        return closeness_dict
+
+    if not calculate_pvalue:
+        return _closeness_centrality_subset(
+            G=G,
+            sources=sources,
+            u=u,
+            distance=distance,
+            wf_improved=wf_improved,
+        )
+    if sources is None:
+        raise ValueError(
+            "Unable to perform permutation testing because sources is None"
+        )
+    # Handle matching of degree if desired (can be exact or approximate)
+    if match_degree and exact_match:
+        source_node_sampler = _ExactMatchedSamplerSimpleIter(
+            sample_classes=_get_degree_equivalence_classes(network=G),
+            input_sample=sources,  # ty: ignore[invalid-argument-type]
+            item_filter=sample_node_filter,
+            iter_limit=n_samples,
+            replace=False,
+            seed=seed,
+        )
+    elif match_degree and not exact_match:
+        source_node_sampler = _ApproxMatchedSamplerSimpleIter(
+            sample_classes=_get_degree_equivalence_classes(network=G),
+            input_sample=sources,  # ty: ignore[invalid-argument-type]
+            item_filter=sample_node_filter,
+            iter_limit=n_samples,
+            replace=False,
+            seed=seed,
         )
     else:
-        path_length = nx.single_source_shortest_path_length
-    if u is None:
-        nodes = G.nodes
-    else:
-        nodes = [u]
-    assert isinstance(nodes, Iterable), (
-        "Can't iterate over nodes in the network"
-    )
-    if sources is None:
-        sources = cast(Iterable, G.nodes)
-    sources_set = set(sources)
-    closeness_dict = {}
-    target_count = len(sources_set)
-    for n in nodes:
-        sp = path_length(G, n)  # ty: ignore[missing-argument]
-        totsp = 0.0
-        reachable_targets = 0.0
-        for id, length in sp.items():
-            if id in sources_set:
-                totsp += length
-                reachable_targets += 1.0
-        _closeness_centrality = 0.0
-        if totsp > 0.0 and target_count > 1:
-            _closeness_centrality = (reachable_targets - 1.0) / totsp
-            # normalize to number of nodes-1 in connected part
-            if wf_improved:
-                s = (reachable_targets - 1.0) / (target_count - 1)
-                _closeness_centrality *= s
-        closeness_dict[n] = _closeness_centrality
+        source_node_sampler = _SamplerSimpleIter(
+            sample_from=G.nodes,
+            sample_size=len(list(sources)),
+            item_filter=sample_node_filter,
+            iter_limit=n_samples,
+            replace=False,
+            seed=seed,
+        )
     if u is not None:
-        return closeness_dict[u]
-    return closeness_dict
+        null_distribution = np.empty((n_samples,), dtype=np.float64)
+        centrality = _closeness_centrality_subset(
+            G=G,
+            sources=sources,
+            u=u,
+            distance=distance,
+            wf_improved=wf_improved,
+        )
+        for idx, node_sample in enumerate(source_node_sampler):
+            null_distribution[idx] = _closeness_centrality_subset(
+                G=G,
+                sources=node_sample,
+                u=u,
+                distance=distance,
+                wf_improved=wf_improved,
+            )
+        eps = (
+            0
+            if not np.isdtype(null_distribution.dtype, "real floating")
+            else np.finfo(null_distribution.dtype).eps * 100
+        )
+        gamma = np.abs(eps * centrality)
+        prob_less = float(
+            np.count_nonzero(null_distribution <= centrality + gamma) + 1
+        ) / float(n_samples + 1)
+        prob_greater = float(
+            np.count_nonzero(null_distribution >= centrality - gamma) + 1
+        ) / float(n_samples + 1)
+        match alternative:
+            case "less":
+                pvalue = prob_less
+            case "greater":
+                pvalue = prob_greater
+            case "two-sided":
+                pvalue = 2 * min(prob_less, prob_greater)
+            case _:
+                raise ValueError(
+                    f"alternative must be 'less', 'greater', or 'two-sided', but received {alternative}"
+                )
+        return centrality, pvalue
+    else:
+
+        def _calculate_subset_closeness_statistic(
+            network: nx.Graph | nx.DiGraph,
+            targets: Mapping[str, float | int],
+            **kwargs,
+        ):
+            return _closeness_centrality_subset(
+                G=network, sources=targets, **kwargs
+            )
+
+        centrality, pvalues = _node_statistic_permutation_test(
+            network=G,
+            targets=sources,  # ty: ignore[invalid-argument-type]
+            node_statistic=_calculate_subset_closeness_statistic,
+            # Parameters of permutation test
+            n_samples=n_samples,
+            sample_node_filter=sample_node_filter,
+            alternative=alternative,
+            replace=False,
+            match_degree=match_degree,
+            seed=seed,
+            # kwargs to _closeness_centrality_subset
+            u=u,
+            distance=distance,
+            wf_improved=wf_improved,
+        )
+        return centrality, pvalues
 
 
 def betweenness_centrality_subset(
     G: nx.Graph | nx.DiGraph,
     sources: Iterable[Hashable] | None = None,
     targets: Iterable[Hashable] | None = None,
+    *,
     normalized=True,
     weight=None,
     endpoints: bool = False,
-) -> dict[Hashable, float]:
+    calculate_pvalue: bool = False,
+    n_samples: int = 500,
+    allow_sample_overlap: bool = True,
+    sample_node_filter: Callable[[Hashable], bool]
+    | set[Hashable]
+    | None = None,
+    alternative: Literal["less", "greater", "two-sided"] = "greater",
+    match_degree: bool = False,
+    exact_match: bool = True,
+    seed: int | None | np.random.Generator = None,
+) -> (
+    dict[Hashable, float] | tuple[dict[Hashable, float], dict[Hashable, float]]
+):
     r"""Compute betweenness centrality for a subset of nodes.
 
     .. math::
@@ -281,34 +480,101 @@ def betweenness_centrality_subset(
        Social Networks 30(2):136-145, 2008.
        https://doi.org/10.1016/j.socnet.2007.11.001
     """
-    betweenness_dict = dict.fromkeys(G, 0.0)  # b[v]=0 for v in G
-    if sources is None:
-        sources = G.nodes
-    if targets is None:
-        targets = G.nodes
-    for s in sources:
-        # single source shortest paths
-        if weight is None:  # use BFS
-            S, P, sigma, _ = shortest_path(G, s)
-        else:  # use Dijkstra's algorithm
-            S, P, sigma, _ = dijkstra(G, s, weight)
-        if endpoints:
-            betweenness_dict = _accumulate_subset_endpoints(
-                betweenness_dict, S, P, sigma, s, targets
-            )
-        else:
-            betweenness_dict = _accumulate_subset_basic(
-                betweenness_dict, S, P, sigma, s, targets
-            )
-    betweenness_dict = _rescale(
-        betweenness_dict,
-        sources=set(sources),
-        targets=set(targets),
-        normalized=normalized,
-        directed=G.is_directed(),
-        endpoints=endpoints,
+
+    def _betweenness_centrality_subset(
+        G: nx.Graph | nx.DiGraph,
+        sources: Iterable[Hashable] | None = None,
+        targets: Iterable[Hashable] | None = None,
+        normalized=True,
+        weight=None,
+        endpoints: bool = False,
+    ) -> dict[Hashable, float]:
+
+        betweenness_dict = dict.fromkeys(G, 0.0)  # b[v]=0 for v in G
+        if sources is None:
+            sources = G.nodes
+        if targets is None:
+            targets = G.nodes
+        for s in sources:
+            # single source shortest paths
+            if weight is None:  # use BFS
+                S, P, sigma, _ = shortest_path(G, s)
+            else:  # use Dijkstra's algorithm
+                S, P, sigma, _ = dijkstra(G, s, weight)
+            if endpoints:
+                betweenness_dict = _accumulate_subset_endpoints(
+                    betweenness_dict, S, P, sigma, s, targets
+                )
+            else:
+                betweenness_dict = _accumulate_subset_basic(
+                    betweenness_dict, S, P, sigma, s, targets
+                )
+        betweenness_dict = _rescale(
+            betweenness_dict,
+            sources=set(sources),
+            targets=set(targets),
+            normalized=normalized,
+            directed=G.is_directed(),
+            endpoints=endpoints,
+        )
+        return betweenness_dict
+
+    if not calculate_pvalue:
+        return _betweenness_centrality_subset(
+            G=G,
+            sources=sources,
+            targets=targets,
+            normalized=normalized,
+            weight=weight,
+            endpoints=endpoints,
+        )
+    node_sample_iterator = _get_betweenness_node_sampler(
+        G=G,
+        sources=sources,
+        targets=targets,
+        n_samples=n_samples,
+        allow_sample_overlap=allow_sample_overlap,
+        sample_node_filter=sample_node_filter,
+        match_degree=match_degree,
+        exact_match=exact_match,
+        seed=seed,
     )
-    return betweenness_dict
+    sample_statistic = pd.Series(
+        _betweenness_centrality_subset(
+            G,
+            sources=sources,
+            targets=targets,
+            normalized=normalized,
+            weight=weight,
+            endpoints=endpoints,
+        )
+    )
+    # Get the approximate null distribution using permutation testing
+    null_distribution = pd.DataFrame(
+        np.nan,
+        index=range(n_samples),
+        columns=sample_statistic.index,
+        dtype="float",
+    )
+    for iter, (sources_sample, targets_sample) in enumerate(
+        node_sample_iterator
+    ):
+        null_distribution.loc[iter] = pd.Series(
+            _betweenness_centrality_subset(
+                G,
+                sources=sources_sample,
+                targets=targets_sample,
+                normalized=normalized,
+                weight=weight,
+                endpoints=endpoints,
+            )
+        )
+    sample_pvalues = _calculate_permuation_pvalue(
+        sample_statistic=sample_statistic,
+        null_distribution=null_distribution,
+        alternative=alternative,
+    )
+    return sample_statistic.to_dict(), sample_pvalues.to_dict()
 
 
 def betweenness_centrality_bipartite_subset(
@@ -316,8 +582,16 @@ def betweenness_centrality_bipartite_subset(
     node_partition: Iterable[Hashable],
     sources: Iterable[Hashable] | None = None,
     targets: Iterable[Hashable] | None = None,
+    *,
     normalized: bool = True,
     endpoints: bool = False,
+    calculate_pvalue: bool = False,
+    n_samples: int = 500,
+    allow_sample_overlap: bool = True,
+    alternative: Literal["less", "greater", "two-sided"] = "greater",
+    match_degree: bool = False,
+    exact_match: bool = True,
+    seed: int | None | np.random.Generator = None,
 ):
     r"""
     Compute betweenness centrality for a subset of
@@ -398,36 +672,108 @@ def betweenness_centrality_bipartite_subset(
        Social Networks 30(2):136-145, 2008.
        https://doi.org/10.1016/j.socnet.2007.11.001
     """
-    # All nodes start with 0.0 betweenness
-    betweenness_dict = dict.fromkeys(G, 0.0)
-    # Project the network onto the node partition
-    projected_graph = nx.bipartite.projected_graph(G, node_partition)
-    # If no sources are provided, use all nodes in node_partition
-    if sources is None:
-        sources = projected_graph.nodes
-    # If no targets provided, use sources
-    if targets is None:
-        targets = projected_graph.nodes
-    # For each source,
-    for s in sources:
-        # single source shortest paths
-        S, P, sigma, _ = shortest_path(projected_graph, s)
-        if endpoints:
-            betweenness_dict = _accumulate_bipartite_subset_endpoints(
-                G, betweenness_dict, S, P, sigma, s, targets
-            )
-        else:
-            betweenness_dict = _accumulate_bipartite_subset_basic(
-                G, betweenness_dict, S, P, sigma, s, targets
-            )
-    betweenness_dict = _rescale(
-        betweenness_dict,
-        sources=set(sources),
-        targets=set(targets),
-        normalized=normalized,
-        directed=G.is_directed(),
+
+    def _betweenness_centrality_bipartite_subset(
+        G: nx.Graph | nx.DiGraph,
+        node_partition: Iterable[Hashable],
+        projected_graph: nx.Graph | None = None,
+        sources: Iterable[Hashable] | None = None,
+        targets: Iterable[Hashable] | None = None,
+        normalized: bool = True,
+        endpoints: bool = False,
+    ):
+        # All nodes start with 0.0 betweenness
+        betweenness_dict = dict.fromkeys(G, 0.0)
+        # Project the network onto the node partition
+        if projected_graph is None:
+            projected_graph = nx.bipartite.projected_graph(G, node_partition)
+        # If no sources are provided, use all nodes in node_partition
+        if sources is None:
+            sources = projected_graph.nodes
+        # If no targets provided, use sources
+        if targets is None:
+            targets = projected_graph.nodes
+        # For each source,
+        for s in sources:
+            # single source shortest paths
+            S, P, sigma, _ = shortest_path(projected_graph, s)
+            if endpoints:
+                betweenness_dict = _accumulate_bipartite_subset_endpoints(
+                    G, betweenness_dict, S, P, sigma, s, targets
+                )
+            else:
+                betweenness_dict = _accumulate_bipartite_subset_basic(
+                    G, betweenness_dict, S, P, sigma, s, targets
+                )
+        betweenness_dict = _rescale(
+            betweenness_dict,
+            sources=set(sources),
+            targets=set(targets),
+            normalized=normalized,
+            directed=G.is_directed(),
+        )
+        return betweenness_dict
+
+    if not calculate_pvalue:
+        return _betweenness_centrality_bipartite_subset(
+            G=G,
+            node_partition=node_partition,
+            sources=sources,
+            targets=targets,
+            normalized=normalized,
+            endpoints=endpoints,
+        )
+    node_sample_iterator = _get_betweenness_node_sampler(
+        G=G,
+        sources=sources,
+        targets=targets,
+        n_samples=n_samples,
+        allow_sample_overlap=allow_sample_overlap,
+        sample_node_filter=set(node_partition),
+        match_degree=match_degree,
+        exact_match=exact_match,
+        seed=seed,
     )
-    return betweenness_dict
+    # Project the graph onto the node_partition
+    projected_graph = nx.bipartite.projected_graph(G, node_partition)
+    sample_statistic = pd.Series(
+        _betweenness_centrality_bipartite_subset(
+            G=G,
+            node_partition=node_partition,
+            projected_graph=projected_graph,
+            sources=sources,
+            targets=targets,
+            normalized=normalized,
+            endpoints=endpoints,
+        )
+    )
+    # Get the approximate null distribution using permutation testing
+    null_distribution = pd.DataFrame(
+        np.nan,
+        index=range(n_samples),
+        columns=sample_statistic.index,
+        dtype="float",
+    )
+    for iter, (source_sample, target_sample) in enumerate(
+        node_sample_iterator
+    ):
+        null_distribution.loc[iter] = pd.Series(
+            _betweenness_centrality_bipartite_subset(
+                G=G,
+                node_partition=node_partition,
+                projected_graph=projected_graph,
+                sources=source_sample,
+                targets=target_sample,
+                normalized=normalized,
+                endpoints=endpoints,
+            )
+        )
+    sample_pvalues = _calculate_permuation_pvalue(
+        sample_statistic=sample_statistic,
+        null_distribution=null_distribution,
+        alternative=alternative,
+    )
+    return sample_statistic.to_dict(), sample_pvalues.to_dict()
 
 
 def _common_neighbors(

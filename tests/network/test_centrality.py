@@ -31,7 +31,10 @@ class TestCentralitySubset(unittest.TestCase):
             35, 5, 0.2, seed=4724792568309286
         )
         rng = np.random.default_rng(12983019283)
-        cls.random_targets = list(rng.choice(cls.random_graph.nodes, 10))
+        cls.rng = rng
+        cls.random_targets = list(
+            rng.choice(cls.random_graph.nodes, 10, replace=False)
+        )
         cls.random_graph_closeness = pd.Series(
             nx.closeness_centrality(cls.random_graph)
         )
@@ -155,6 +158,115 @@ class TestCentralitySubset(unittest.TestCase):
         _ = betweenness_centrality_subset(
             self.small_graph, sources=["A"], targets=["A", "B"]
         )
+
+    def basic_permutation_checks(self, centrality, pvalues):
+        # Should be dicts
+        self.assertIsInstance(centrality, dict)
+        self.assertIsInstance(pvalues, dict)
+        # Must be same length
+        self.assertEqual(len(centrality), len(pvalues))
+        # All p-values should be between 0 and 1
+        for p in pvalues.values():
+            self.assertGreaterEqual(p, 0.0)
+            self.assertLessEqual(p, 1.0)
+
+    def test_closeness_permutation(self):
+        # With Defaults
+        closeness, pvalues = closeness_centrality_subset(
+            self.random_graph,
+            sources=self.random_targets,
+            calculate_pvalue=True,
+            n_samples=50,
+        )  # ty: ignore[not-iterable]
+        self.basic_permutation_checks(closeness, pvalues)
+        # Match degree
+        closeness, pvalues = closeness_centrality_subset(
+            self.random_graph,
+            sources=self.random_targets,
+            calculate_pvalue=True,
+            n_samples=50,
+            match_degree=True,
+        )  # ty: ignore[not-iterable]
+        self.basic_permutation_checks(closeness, pvalues)
+        # Approximate match degree
+        closeness, pvalues = closeness_centrality_subset(
+            self.random_graph,
+            sources=self.random_targets,
+            calculate_pvalue=True,
+            n_samples=50,
+            match_degree=True,
+            exact_match=False,
+        )  # ty: ignore[not-iterable]
+        self.basic_permutation_checks(closeness, pvalues)
+
+    def test_betweenness_permutation(self):
+        # With Defaults
+        betweenness, pvalues = betweenness_centrality_subset(
+            self.random_graph,
+            self.random_targets,
+            calculate_pvalue=True,
+            n_samples=50,
+        )
+        self.basic_permutation_checks(betweenness, pvalues)
+        # With Match degree
+        betweenness, pvalues = betweenness_centrality_subset(
+            self.random_graph,
+            self.random_targets,
+            calculate_pvalue=True,
+            n_samples=50,
+            match_degree=True,
+        )
+        self.basic_permutation_checks(betweenness, pvalues)
+        # With Approximate Match degree
+        betweenness, pvalues = betweenness_centrality_subset(
+            self.random_graph,
+            self.random_targets,
+            calculate_pvalue=True,
+            n_samples=50,
+            match_degree=True,
+            exact_match=True,
+        )
+        self.basic_permutation_checks(betweenness, pvalues)
+        # Don't allow overlaps
+        # Get different source/targets
+
+        random_targets = list(
+            self.rng.choice(self.random_graph.nodes, size=15, replace=False)
+        )
+        test_sources = random_targets[:8]
+        test_targets = random_targets[8:]
+        betweenness, pvalues = betweenness_centrality_subset(
+            self.random_graph,
+            sources=test_sources,
+            targets=test_targets,
+            calculate_pvalue=True,
+            n_samples=50,
+            allow_sample_overlap=False,
+        )
+        self.basic_permutation_checks(betweenness, pvalues)
+        # No Overlaps Degree Matching
+        betweenness, pvalues = betweenness_centrality_subset(
+            self.random_graph,
+            sources=test_sources,
+            targets=test_targets,
+            calculate_pvalue=True,
+            n_samples=50,
+            match_degree=True,
+            allow_sample_overlap=False,
+        )
+        self.basic_permutation_checks(betweenness, pvalues)
+        # Check that no overlap, approximate degree matching raises a value error
+        with self.assertRaises(ValueError):
+            _ = betweenness_centrality_subset(
+                self.random_graph,
+                sources=test_sources,
+                targets=test_targets,
+                calculate_pvalue=True,
+                n_samples=50,
+                match_degree=True,
+                exact_match=False,
+                allow_sample_overlap=False,
+            )
 
 
 class TestRescale(unittest.TestCase):
@@ -370,6 +482,103 @@ class TestCentralityBipartiteSubset(unittest.TestCase):
             )
         )
         pd.testing.assert_series_equal(btwn_bipart[btwn.index], btwn)
+
+    def basic_permutation_checks(self, centrality, pvalues):
+        self.assertIsInstance(centrality, dict)
+        self.assertIsInstance(pvalues, dict)
+
+        self.assertEqual(len(centrality), len(pvalues))
+
+        for p in pvalues.values():
+            self.assertGreaterEqual(p, 0.0)
+            self.assertLessEqual(p, 1.0)
+
+    def test_permutation_test(self):
+        rng = np.random.default_rng(4612891723)
+        # Get random sources/targets
+        test_nodes = list(
+            rng.choice(self.textbook_reactions, 20, replace=False)
+        )
+        test_sources = test_nodes[:12]
+        test_targets = test_nodes[12:]
+        test_graph = self.textbook_network
+        test_node_partition = self.textbook_reactions
+        # With Defaults
+        btwn, pval = betweenness_centrality_bipartite_subset(
+            test_graph,
+            node_partition=test_node_partition,
+            sources=test_sources,
+            targets=test_targets,
+            calculate_pvalue=True,
+            n_samples=50,
+        )
+        self.basic_permutation_checks(btwn, pval)
+
+        # With match degree exact
+        btwn, pval = betweenness_centrality_bipartite_subset(
+            test_graph,
+            node_partition=test_node_partition,
+            sources=test_sources,
+            targets=test_targets,
+            calculate_pvalue=True,
+            n_samples=50,
+            match_degree=True,
+            exact_match=True,
+        )
+        self.basic_permutation_checks(btwn, pval)
+
+        # With match degree approx
+        btwn, pval = betweenness_centrality_bipartite_subset(
+            test_graph,
+            node_partition=test_node_partition,
+            sources=test_sources,
+            targets=test_targets,
+            calculate_pvalue=True,
+            n_samples=50,
+            match_degree=True,
+            exact_match=False,
+        )
+        self.basic_permutation_checks(btwn, pval)
+
+        # With no overlap
+        btwn, pval = betweenness_centrality_bipartite_subset(
+            test_graph,
+            node_partition=test_node_partition,
+            sources=test_sources,
+            targets=test_targets,
+            calculate_pvalue=True,
+            n_samples=50,
+            allow_sample_overlap=False,
+        )
+        self.basic_permutation_checks(btwn, pval)
+
+        # With no overlap, match degree exact
+        btwn, pval = betweenness_centrality_bipartite_subset(
+            test_graph,
+            node_partition=test_node_partition,
+            sources=test_sources,
+            targets=test_targets,
+            calculate_pvalue=True,
+            n_samples=50,
+            match_degree=True,
+            exact_match=True,
+            allow_sample_overlap=False,
+        )
+        self.basic_permutation_checks(btwn, pval)
+
+        # Check that no overlap with match degree approx raises error
+        with self.assertRaises(ValueError):
+            _ = betweenness_centrality_bipartite_subset(
+                test_graph,
+                node_partition=test_node_partition,
+                sources=test_sources,
+                targets=test_targets,
+                calculate_pvalue=True,
+                n_samples=50,
+                match_degree=True,
+                exact_match=False,
+                allow_sample_overlap=False,
+            )
 
 
 if __name__ == "__main__":
