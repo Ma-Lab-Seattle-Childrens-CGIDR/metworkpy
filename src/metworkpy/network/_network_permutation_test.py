@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import functools
 from collections import defaultdict
-from collections.abc import Callable, Iterable, Iterator, Mapping
+from collections.abc import Callable, Hashable, Iterable, Iterator, Mapping
 from dataclasses import dataclass
 from typing import Literal, Protocol
 
@@ -61,9 +61,9 @@ class _ExactMatchedSamplerSimpleIter(Iterator):
 
     def __init__(
         self,
-        sample_classes: Iterable[Iterable[str]],
-        input_sample: Iterable[str],
-        item_filter: Callable[[str], bool] | set[str] | None = None,
+        sample_classes: Iterable[Iterable[Hashable]],
+        input_sample: Iterable[Hashable],
+        item_filter: Callable[[Hashable], bool] | set[Hashable] | None = None,
         iter_limit: int = 500,
         replace: bool = False,
         seed: int | np.random.Generator | None = None,
@@ -85,11 +85,11 @@ class _ExactMatchedSamplerSimpleIter(Iterator):
             if not isinstance(item_filter, set):
                 item_filter = set(item_filter)
 
-            def filter_fn(item: str):
+            def filter_fn(item: Hashable):
                 return item in item_filter
         elif item_filter is None:
 
-            def filter_fn(_: str):
+            def filter_fn(_: Hashable):
                 return True
         elif callable(item_filter):
             pass
@@ -124,7 +124,7 @@ class _ExactMatchedSamplerSimpleIter(Iterator):
             sample_from_class = self.rng.choice(
                 ms.samples, size=ms.count, replace=self.replace
             )
-            sample += [str(s) for s in sample_from_class]
+            sample += list(sample_from_class)
         return sample
 
 
@@ -173,9 +173,9 @@ class _ApproxMatchedSamplerSimpleIter(Iterator):
 
     def __init__(
         self,
-        sample_classes: Iterable[Iterable[str]],
-        input_sample: Iterable[str],
-        item_filter: Callable[[str], bool] | set[str] | None = None,
+        sample_classes: Iterable[Iterable[Hashable]],
+        input_sample: Iterable[Hashable],
+        item_filter: Callable[[Hashable], bool] | set[Hashable] | None = None,
         iter_limit: int = 500,
         replace: bool = False,
         seed: int | np.random.Generator | None = None,
@@ -196,11 +196,11 @@ class _ApproxMatchedSamplerSimpleIter(Iterator):
             if not isinstance(item_filter, set):
                 item_filter = set(item_filter)
 
-            def filter_fn(item: str):
+            def filter_fn(item: Hashable):
                 return item in item_filter
         elif item_filter is None:
 
-            def filter_fn(_: str):
+            def filter_fn(_: Hashable):
                 return True
         elif callable(item_filter):
             pass
@@ -220,6 +220,8 @@ class _ApproxMatchedSamplerSimpleIter(Iterator):
         for sc in sample_classes:
             # NOTE: Assumes that all samples in input sample can be sampled
             sc = set(filter(filter_fn, sc))
+            if len(sc) == 0:
+                continue
             weight = float(len(sc & input_sample)) / float(len(sc))
             for item in sc:
                 sample_weight_dict[item] = weight
@@ -385,9 +387,9 @@ class _SamplerSimpleIter(Iterator):
 
     def __init__(
         self,
-        sample_from: Iterable[str],
+        sample_from: Iterable[Hashable],
         sample_size: int,
-        item_filter: Callable[[str], bool] | set[str] | None = None,
+        item_filter: Callable[[Hashable], bool] | set[Hashable] | None = None,
         iter_limit: int = 500,
         replace: bool = False,
         seed: int | None | np.random.Generator = None,
@@ -406,11 +408,11 @@ class _SamplerSimpleIter(Iterator):
             if not isinstance(item_filter, set):
                 item_filter = set(item_filter)
 
-            def filter_fn(item: str):
+            def filter_fn(item: Hashable):
                 return item in item_filter
         elif item_filter is None:
 
-            def filter_fn(_: str):
+            def filter_fn(_: Hashable):
                 return True
         elif callable(item_filter):
             pass
@@ -429,12 +431,11 @@ class _SamplerSimpleIter(Iterator):
         if self.current_iter >= self.iter_limit:
             raise StopIteration
         self.current_iter += 1
-        return [
-            str(s)
-            for s in self.rng.choice(
+        return list(
+            self.rng.choice(
                 self.sample_from, size=self.sample_size, replace=self.replace
             )
-        ]
+        )
 
 
 class _SamplerWeightedIter(Iterator):
@@ -444,22 +445,22 @@ class _SamplerWeightedIter(Iterator):
 
     Parameters
     ----------
-    sample_from : iterable of str
+    sample_from : iterable of Hashable
         Iterable to sample from
-    input_sample : mapping of str to float or int
+    input_sample : mapping of Hashable to float or int
         The input sample to permute the labels of
-    item_filter : Callable of str to bool or set of str, optional
-        Filter on which items can be sampled. If a Callable, should take a str
+    item_filter : Callable of Hashable to bool or set of Hashable, optional
+        Filter on which items can be sampled. If a Callable, should take a Hashable
         ids as the only argument and return a bool, if True the item will be
         considered for sampling. If a set, only items in the set will be sampled from.
     iter_limit : int
         Number of iterations to complete
-    seed : int or np.rangom.Generator,optional
+    seed : int or np.random.Generator,optional
         Seed to use for the samples
 
     Yields
     ------
-    sample : mapping of str to float or int
+    sample : mapping of Hashable to float or int
         Sample from `sample_from` of the appropriate size
     """
 
@@ -549,10 +550,10 @@ class _DoubleSamplerSimpleOverlapIter(Iterator):
 
     def __init__(
         self,
-        sample_from: Iterable[str],
+        sample_from: Iterable[Hashable],
         sample_size1: int,
         sample_size2: int,
-        item_filter: Callable[[str], bool] | set[str] | None = None,
+        item_filter: Callable[[Hashable], bool] | set[Hashable] | None = None,
         iter_limit: int = 500,
         replace: bool = False,
         seed: int | None | np.random.Generator = None,
@@ -572,11 +573,11 @@ class _DoubleSamplerSimpleOverlapIter(Iterator):
             if not isinstance(item_filter, set):
                 item_filter = set(item_filter)
 
-            def filter_fn(item: str):
+            def filter_fn(item: Hashable):
                 return item in item_filter
         elif item_filter is None:
 
-            def filter_fn(_: str):
+            def filter_fn(_: Hashable):
                 return True
         elif callable(item_filter):
             pass
@@ -596,22 +597,20 @@ class _DoubleSamplerSimpleOverlapIter(Iterator):
             raise StopIteration
         self.current_iter += 1
         return (
-            [
-                str(s)
-                for s in self.rng.choice(
+            list(
+                self.rng.choice(
                     self.sample_from,
                     size=self.sample_size1,
                     replace=self.replace,
                 )
-            ],
-            [
-                str(s)
-                for s in self.rng.choice(
+            ),
+            list(
+                self.rng.choice(
                     self.sample_from,
                     size=self.sample_size2,
                     replace=self.replace,
                 )
-            ],
+            ),
         )
 
 
@@ -653,14 +652,14 @@ class _DoubleSamplerSimpleNoOverlapIter(_DoubleSamplerSimpleOverlapIter):
         if self.current_iter >= self.iter_limit:
             raise StopIteration
         self.current_iter += 1
-        sample = [
-            str(s)
-            for s in self.rng.choice(
+        sample = list(
+            self.rng.choice(
                 self.sample_from,
                 size=self.sample_size1 + self.sample_size2,
                 replace=self.replace,
             )
-        ]
+        )
+
         return sample[: self.sample_size1], sample[self.sample_size1 :]
 
 
@@ -697,10 +696,10 @@ class _ExactDoubleMatchedSamplerSimpleOverlapIter(Iterator):
 
     def __init__(
         self,
-        sample_classes: Iterable[Iterable[str]],
-        input_sample1: Iterable[str],
-        input_sample2: Iterable[str],
-        item_filter: Callable[[str], bool] | set[str] | None = None,
+        sample_classes: Iterable[Iterable[Hashable]],
+        input_sample1: Iterable[Hashable],
+        input_sample2: Iterable[Hashable],
+        item_filter: Callable[[Hashable], bool] | set[Hashable] | None = None,
         iter_limit: int = 500,
         replace: bool = False,
         seed: int | np.random.Generator | None = None,
@@ -782,10 +781,10 @@ class _ApproxDoubleMatchedSamplerSimpleIter(Iterator):
 
     def __init__(
         self,
-        sample_classes: Iterable[Iterable[str]],
-        input_sample1: Iterable[str],
-        input_sample2: Iterable[str],
-        item_filter: Callable[[str], bool] | set[str] | None = None,
+        sample_classes: Iterable[Iterable[Hashable]],
+        input_sample1: Iterable[Hashable],
+        input_sample2: Iterable[Hashable],
+        item_filter: Callable[[Hashable], bool] | set[Hashable] | None = None,
         iter_limit: int = 500,
         replace: bool = False,
         seed: int | np.random.Generator | None = None,
@@ -861,10 +860,10 @@ class _ExactDoubleMatchedSamplerSimpleNoOverlapIter(Iterator):
 
     def __init__(
         self,
-        sample_classes: Iterable[Iterable[str]],
-        input_sample1: Iterable[str],
-        input_sample2: Iterable[str],
-        item_filter: Callable[[str], bool] | set[str] | None = None,
+        sample_classes: Iterable[Iterable[Hashable]],
+        input_sample1: Iterable[Hashable],
+        input_sample2: Iterable[Hashable],
+        item_filter: Callable[[Hashable], bool] | set[Hashable] | None = None,
         iter_limit: int = 500,
         replace: bool = False,
         seed: int | np.random.Generator | None = None,
@@ -890,11 +889,11 @@ class _ExactDoubleMatchedSamplerSimpleNoOverlapIter(Iterator):
             if not isinstance(item_filter, set):
                 item_filter = set(item_filter)
 
-            def filter_fn(item: str):
+            def filter_fn(item: Hashable):
                 return item in item_filter
         elif item_filter is None:
 
-            def filter_fn(_: str):
+            def filter_fn(_: Hashable):
                 return True
         elif callable(item_filter):
             pass
@@ -934,9 +933,163 @@ class _ExactDoubleMatchedSamplerSimpleNoOverlapIter(Iterator):
                 size=ms.s1_count + ms.s2_count,
                 replace=self.replace,
             )
-            sample1 += [str(s) for s in sample_from_class[: ms.s1_count]]
-            sample2 += [str(s) for s in sample_from_class[ms.s1_count :]]
+            sample1 += list(sample_from_class[: ms.s1_count])
+            sample2 += list(sample_from_class[ms.s1_count :])
         return sample1, sample2
+
+
+def _get_betweenness_node_sampler(
+    G: nx.Graph | nx.DiGraph,
+    sources: Iterable[Hashable] | None = None,
+    targets: Iterable[Hashable] | None = None,
+    n_samples: int = 500,
+    allow_sample_overlap: bool = True,
+    sample_node_filter: Callable[[Hashable], bool]
+    | set[Hashable]
+    | None = None,
+    match_degree: bool = False,
+    exact_match: bool = True,
+    seed: int | None | np.random.Generator = None,
+) -> Iterator[tuple[list[Hashable], list[Hashable]]]:
+    if sources is None or targets is None:
+        # Sources or targets are None, so we use the other,
+        # and create an iterator that always returns None for the other
+        if not allow_sample_overlap:
+            raise ValueError(
+                "If sources or targets is None, can't avoid overlap"
+            )
+        if sources is not None:
+            if match_degree and exact_match:
+                source_node_sampler = _ExactMatchedSamplerSimpleIter(
+                    sample_classes=_get_degree_equivalence_classes(network=G),
+                    input_sample=sources,
+                    item_filter=sample_node_filter,
+                    iter_limit=n_samples,
+                    replace=False,
+                    seed=seed,
+                )
+            elif match_degree and not exact_match:
+                source_node_sampler = _ApproxMatchedSamplerSimpleIter(
+                    sample_classes=_get_degree_equivalence_classes(network=G),
+                    input_sample=sources,
+                    item_filter=sample_node_filter,
+                    iter_limit=n_samples,
+                    replace=False,
+                    seed=seed,
+                )
+            else:
+                source_node_sampler = _SamplerSimpleIter(
+                    sample_from=G.nodes,
+                    sample_size=len(list(sources)),
+                    item_filter=sample_node_filter,
+                    iter_limit=n_samples,
+                    replace=False,
+                    seed=seed,
+                )
+
+            def target_node_sampler_fn():
+                while True:
+                    yield None
+
+            target_node_sampler = target_node_sampler_fn()
+        else:
+            if targets is None:
+                raise ValueError(
+                    "If both sources and targets are None, can't perform permutaiton testing"
+                )
+            if match_degree and exact_match:
+                target_node_sampler = _ExactMatchedSamplerSimpleIter(
+                    sample_classes=_get_degree_equivalence_classes(network=G),
+                    input_sample=targets,  # ty: ignore[invalid-argument-type]
+                    item_filter=sample_node_filter,
+                    iter_limit=n_samples,
+                    replace=False,
+                    seed=seed,
+                )
+            elif match_degree and not exact_match:
+                target_node_sampler = _ApproxMatchedSamplerSimpleIter(
+                    sample_classes=_get_degree_equivalence_classes(network=G),
+                    input_sample=targets,  # ty: ignore[invalid-argument-type]
+                    item_filter=sample_node_filter,
+                    iter_limit=n_samples,
+                    replace=False,
+                    seed=seed,
+                )
+            else:
+                target_node_sampler = _SamplerSimpleIter(
+                    sample_from=G.nodes,
+                    sample_size=len(list(targets)),
+                    item_filter=sample_node_filter,
+                    iter_limit=n_samples,
+                    replace=False,
+                    seed=seed,
+                )
+
+            def source_node_sampler_fn():
+                while True:
+                    yield None
+
+            source_node_sampler = source_node_sampler_fn()
+        return zip(source_node_sampler, target_node_sampler)
+    # Sources and targets are both not None
+    if match_degree:
+        if allow_sample_overlap:
+            # Match degree, allow overlap
+            if exact_match:
+                return _ExactDoubleMatchedSamplerSimpleOverlapIter(
+                    sample_classes=_get_degree_equivalence_classes(network=G),
+                    input_sample1=sources,
+                    input_sample2=targets,
+                    item_filter=sample_node_filter,
+                    iter_limit=n_samples,
+                    replace=False,
+                    seed=seed,
+                )
+            # Not exact_match
+            return _ApproxDoubleMatchedSamplerSimpleIter(
+                sample_classes=_get_degree_equivalence_classes(network=G),
+                input_sample1=sources,
+                input_sample2=targets,
+                item_filter=sample_node_filter,
+                iter_limit=n_samples,
+                replace=False,
+                seed=seed,
+            )
+        # Match degree, don't allow overlap
+        if exact_match:
+            return _ExactDoubleMatchedSamplerSimpleNoOverlapIter(
+                sample_classes=_get_degree_equivalence_classes(network=G),
+                input_sample1=sources,
+                input_sample2=targets,
+                item_filter=sample_node_filter,
+                iter_limit=n_samples,
+                replace=False,
+                seed=seed,
+            )
+        raise ValueError(
+            "Can't perform approximate degree matching if allow_overlap is False"
+        )
+    # We don't care about matching degree
+    if allow_sample_overlap:
+        return _DoubleSamplerSimpleOverlapIter(
+            sample_from=G.nodes,
+            sample_size1=len(list(sources)),
+            sample_size2=len(list(targets)),
+            item_filter=sample_node_filter,
+            iter_limit=n_samples,
+            replace=False,
+            seed=seed,
+        )
+    # We don't want any overlap
+    return _DoubleSamplerSimpleNoOverlapIter(
+        sample_from=G.nodes,
+        sample_size1=len(list(sources)),
+        sample_size2=len(list(targets)),
+        item_filter=sample_node_filter,
+        iter_limit=n_samples,
+        replace=False,
+        seed=seed,
+    )
 
 
 ###################################
@@ -946,7 +1099,7 @@ class _ExactDoubleMatchedSamplerSimpleNoOverlapIter(Iterator):
 
 def _get_degree_equivalence_classes(
     network: nx.Graph | nx.DiGraph,
-) -> Iterable[set[str]]:
+) -> Iterable[set[Hashable]]:
     degree_classes = defaultdict(set)
     for n, d in network.degree():
         degree_classes[d].add(n)
