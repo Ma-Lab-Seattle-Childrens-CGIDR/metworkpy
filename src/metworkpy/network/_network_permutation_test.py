@@ -284,9 +284,9 @@ class _ExactMatchedSamplerWeightedIter(Iterator):
 
     def __init__(
         self,
-        sample_classes: Iterable[Iterable[str]],
-        input_sample: Mapping[str, float | int],
-        item_filter: Callable[[str], bool] | set[str] | None = None,
+        sample_classes: Iterable[Iterable[Hashable]],
+        input_sample: Mapping[Hashable, float | int],
+        item_filter: Callable[[Hashable], bool] | set[Hashable] | None = None,
         iter_limit: int = 500,
         seed: int | np.random.Generator | None = None,
     ):
@@ -305,11 +305,11 @@ class _ExactMatchedSamplerWeightedIter(Iterator):
             if not isinstance(item_filter, set):
                 item_filter = set(item_filter)
 
-            def filter_fn(item: str):
+            def filter_fn(item: Hashable):
                 return item in item_filter
         elif item_filter is None:
 
-            def filter_fn(_: str):
+            def filter_fn(_: Hashable):
                 return True
         elif callable(item_filter):
             pass
@@ -466,9 +466,9 @@ class _SamplerWeightedIter(Iterator):
 
     def __init__(
         self,
-        sample_from: Iterable[str],
-        input_sample: Mapping[str, float | int],
-        item_filter: Callable[[str], bool] | set[str] | None = None,
+        sample_from: Iterable[Hashable],
+        input_sample: Mapping[Hashable, float | int],
+        item_filter: Callable[[Hashable], bool] | set[Hashable] | None = None,
         iter_limit: int = 500,
         seed: int | None | np.random.Generator = None,
     ):
@@ -478,11 +478,11 @@ class _SamplerWeightedIter(Iterator):
             if not isinstance(item_filter, set):
                 item_filter = set(item_filter)
 
-            def filter_fn(item: str):
+            def filter_fn(item: Hashable):
                 return item in item_filter
         elif item_filter is None:
 
-            def filter_fn(_: str):
+            def filter_fn(_: Hashable):
                 return True
         elif callable(item_filter):
             pass
@@ -1000,7 +1000,7 @@ def _get_betweenness_node_sampler(
             if match_degree and exact_match:
                 target_node_sampler = _ExactMatchedSamplerSimpleIter(
                     sample_classes=_get_degree_equivalence_classes(network=G),
-                    input_sample=targets,  # ty: ignore[invalid-argument-type]
+                    input_sample=targets,
                     item_filter=sample_node_filter,
                     iter_limit=n_samples,
                     replace=False,
@@ -1009,7 +1009,7 @@ def _get_betweenness_node_sampler(
             elif match_degree and not exact_match:
                 target_node_sampler = _ApproxMatchedSamplerSimpleIter(
                     sample_classes=_get_degree_equivalence_classes(network=G),
-                    input_sample=targets,  # ty: ignore[invalid-argument-type]
+                    input_sample=targets,
                     item_filter=sample_node_filter,
                     iter_limit=n_samples,
                     replace=False,
@@ -1149,11 +1149,13 @@ class WeightedNodeStatisticFunction(Protocol):
 
 def _node_statistic_permutation_test(
     network: nx.Graph | nx.DiGraph,
-    targets: Iterable[str] | Mapping[str, float | int],
+    targets: Iterable[Hashable] | Mapping[Hashable, float | int],
     node_statistic: NodeStatisticFunction | WeightedNodeStatisticFunction,
     *,
     n_samples: int = 500,
-    sample_node_filter: Callable[[str], bool] | set[str] | None = None,
+    sample_node_filter: Callable[[Hashable], bool]
+    | set[Hashable]
+    | None = None,
     alternative: Literal["less", "greater", "two-sided"] = "greater",
     replace: bool = False,
     match_degree: bool = True,
@@ -1323,11 +1325,11 @@ class WeightedGeneStatisticFunction(Protocol):
 def _gene_statistic_permutation_test(
     gene_statistic: GeneStatisticFunction | WeightedGeneStatisticFunction,
     network: nx.Graph | nx.DiGraph,
-    targets: Iterable[str] | Mapping[str, float | int],
+    targets: Iterable[Hashable] | Mapping[Hashable, float | int],
     model: cobra.Model | None = None,
     *,
-    reaction_to_gene_set_dict: Mapping[str, set[str]] | None = None,
-    gene_filter: Callable[[str], bool] | set[str] | None = None,
+    reaction_to_gene_set_dict: Mapping[Hashable, set[Hashable]] | None = None,
+    gene_filter: Callable[[Hashable], bool] | set[Hashable] | None = None,
     direction_split: bool = False,
     essential: bool = False,
     n_samples: int = 500,
@@ -1417,7 +1419,7 @@ def _gene_statistic_permutation_test(
     # Get a dict of reaction to gene set
     reaction_to_gene_dict = _create_rxn_to_gene_set_dict(
         model=model,
-        reaction_to_gene_set_dict=reaction_to_gene_set_dict,
+        reaction_to_gene_set_dict=reaction_to_gene_set_dict,  # ty: ignore[invalid-argument-type]
         essential=essential,
         direction_split=direction_split,
     )
